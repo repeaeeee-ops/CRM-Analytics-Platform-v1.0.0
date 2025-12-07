@@ -1,0 +1,84 @@
+@import "tailwindcss";
+
+:root {
+  /* Base Colors */
+  --background: #f8fafc; /* Slate-50 */
+  --foreground: #0f172a; /* Slate-900 */
+  
+  /* Primary Brand Colors (Deep Blue/Indigo) */
+  --primary: #4f46e5; /* Indigo-600 */
+  --primary-foreground: #ffffff;
+  
+  /* Secondary/Accent Colors */
+  --secondary: #ffffff;
+  --secondary-foreground: #1e293b; /* Slate-800 */
+  
+  /* Status Colors */
+  --success: #10b981; /* Emerald-500 */
+  --warning: #f59e0b; /* Amber-500 */
+  --danger: #ef4444; /* Red-500 */
+  --info: #3b82f6; /* Blue-500 */
+  
+  /* UI Elements */
+  --card: #ffffff;
+  --card-foreground: #0f172a;
+  --border: #e2e8f0; /* Slate-200 */
+  --input: #e2e8f0;
+  --ring: #4f46e5;
+  
+  /* Chart Colors */
+  --chart-1: #4f46e5;
+  --chart-2: #10b981;
+  --chart-3: #f59e0b;
+  --chart-4: #ef4444;
+  --chart-5: #8b5cf6;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-danger: var(--danger);
+  --color-info: var(--info);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #0f172a; /* Slate-900 */
+    --foreground: #f8fafc; /* Slate-50 */
+    
+    --primary: #6366f1; /* Indigo-500 */
+    --primary-foreground: #ffffff;
+    
+    --secondary: #1e293b; /* Slate-800 */
+    --secondary-foreground: #f8fafc;
+    
+    --card: #1e293b; /* Slate-800 */
+    --card-foreground: #f8fafc;
+    --border: #334155; /* Slate-700 */
+    --input: #334155;
+  }
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans, system-ui, sans-serif);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}

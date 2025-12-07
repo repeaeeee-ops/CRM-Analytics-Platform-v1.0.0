@@ -1,0 +1,270 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Branch {
+  id        Int      @id @default(autoincrement())
+  name      String   @unique
+  code      String   @unique
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  users User[]
+  deals Deal[]
+  
+  @@map("branches")
+}
+
+model User {
+  id          Int      @id @default(autoincrement())
+  externalId  Int?     @unique // amoCRM user ID
+  email       String
+  firstName   String
+  lastName    String
+  isActive    Boolean  @default(true)
+  branchId    Int
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  branch      Branch   @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  deals       Deal[]
+  
+  @@map("users")
+}
+
+model Source {
+  id          Int      @id @default(autoincrement())
+  externalId  Int?     @unique // amoCRM source ID
+  name        String
+  type        String   // google, yandex, social, etc.
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  deals       Deal[]
+  
+  @@map("sources")
+}
+
+model Deal {
+  id          Int        @id @default(autoincrement())
+  externalId  Int        @unique // amoCRM deal ID
+  name        String
+  status      String     // current status from amoCRM
+  pipelineId  Int
+  amount      Decimal?   // deal amount
+  expectedProfit Decimal? // calculated expected profit
+  branchId    Int
+  userId      Int
+  sourceId    Int?
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  branch      Branch     @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  user        User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  source      Source?    @relation(fields: [sourceId], references: [id])
+  events      DealEvent[]
+  
+  @@map("deals")
+}
+
+model DealEvent {
+  id          Int      @id @default(autoincrement())
+  dealId      Int
+  externalId  Int      // ID события в amoCRM
+  type        String   // created, status_changed, responsible_changed, deposit, payment
+  value       String?  // новые значения, если есть
+  metadata    Json?    // сырые данные события
+  createdAt   DateTime @default(now())
+  eventDate   DateTime @default(now()) // когда событие реально произошло в amoCRM
+
+  deal        Deal     @relation(fields: [dealId], references: [id], onDelete: Cascade)
+
+  // Композитный уникальный ключ для upsert:
+  @@unique([dealId, externalId], name: "dealId_externalId")
+
+  @@map("deal_events")
+}
+
+model AmoEvent {
+  id        Int      @id @default(autoincrement())
+  
+  // ========================================
+  // CORE EVENT FIELDS (Обязательные поля события)
+  // ========================================
+  dateCreated              DateTime  @map("date_created") @default(now())
+  eventId                  String    @unique @map("event_id")
+  eventCreatedAt           Int?      @map("event_created_at")
+  eventType                String?   @map("event_type")
+  eventCreatedByName       String?   @map("event_created_by_name")
+  eventCreatedById         Int?      @map("event_created_by_id")
+  
+  // ========================================
+  // LEAD BASIC INFO (Основная информация о лиде)
+  // ========================================
+  leadId                   Int?      @map("lead_id")
+  leadUrl                  String?   @map("lead_url")
+  leadName                 String?   @map("lead_name")
+  leadCreatedAt            Int?      @map("lead_created_at")
+  leadUpdatedAt            Int?      @map("lead_updated_at")
+  leadStatusActive         Boolean?  @default(true) @map("lead_status_active")
+  
+  // ========================================
+  // LEAD RESPONSIBLE & PIPELINE (Ответственный и воронка)
+  // ========================================
+  leadResponsibleUserName  String?   @map("lead_responsible_user_name")
+  leadResponsibleUserId    Int?      @map("lead_responsible_user_id")
+  leadResponsibleUserGroup String?   @map("lead_responsible_user_group")
+  leadPipelineName         String?   @map("lead_pipeline_name")
+  leadPipelineId           Int?      @map("lead_pipeline_id")
+  leadStatusName           String?   @map("lead_status_name")
+  leadStatusId             Int?      @map("lead_status_id")
+  eventOldStatusId         Int?      @map("event_old_status_id")
+  
+  // ========================================
+  // LEAD CUSTOM FIELDS (Кастомные поля AmoCRM)
+  // ========================================
+  leadRequestLocation      String?   @map("lead_request_location")
+  leadCustomerCategory     String?   @map("lead_customer_category")
+  leadLeadSource           String?   @map("lead_lead_source")
+  leadSourceDetails        String?   @map("lead_source_details")
+  leadLanguage             String?   @map("lead_language")
+  leadMeeting              String?   @map("lead_meeting")
+  leadDealType             String?   @map("lead_deal_type")
+  leadDeclineReason        String?   @map("lead_decline_reason")
+  
+  // ========================================
+  // LEAD SPEED METRICS (Скорость реакции)
+  // ========================================
+  leadFirstCallSpeed       Int?      @map("lead_first_call_speed")
+  leadFirstMessageSpeed    Int?      @map("lead_first_message_speed")
+  leadChatRespSpeed        Int?      @map("lead_chat_resp_speed")
+  
+  // ========================================
+  // LEAD DATES & IDS (Даты и идентификаторы)
+  // ========================================
+  leadDateOfDeposit        Int?      @map("lead_date_of_deposit")
+  leadDateOfStart          Int?      @map("lead_date_of_start")
+  leadPartnerId            String?   @map("lead_partner_id")
+  
+  // ========================================
+  // LEAD UTM & TRACKING (UTM метки и отслеживание)
+  // ========================================
+  leadUtmSource            String?   @map("lead_utm_source")
+  leadUtmMedium            String?   @map("lead_utm_medium")
+  leadUtmCampaign          String?   @map("lead_utm_campaign")
+  leadUtmTerm              String?   @map("lead_utm_term")
+  leadUtmContent           String?   @map("lead_utm_content")
+  leadUtmReferrer          String?   @map("lead_utm_referrer")
+  leadYmUid                String?   @map("lead_ym_uid")
+  leadCookies              String?   @map("lead_cookies")
+  leadReferer              String?   @map("lead_referer")
+  leadReferrer             String?   @map("lead_referrer")
+  leadGclientid            String?   @map("lead_gclientid")
+  leadGclid                String?   @map("lead_gclid")
+  
+  // ========================================
+  // LEAD STATUS FLAGS (Флаги статусов)
+  // ========================================
+  leadNewLead              Boolean?  @default(false) @map("lead_new_lead")
+  leadTakenIntoWork        Boolean?  @default(false) @map("lead_taken_into_work")
+  leadNoAnswer             Boolean?  @default(false) @map("lead_no_answer")
+  leadClientResponded      Boolean?  @default(false) @map("lead_client_responded")
+  leadQualified            Int?      @default(0) @map("lead_qualified")
+  leadMeetingIsScheduled   Int?      @default(0) @map("lead_meeting_is_scheduled")
+  leadMeetingTookPlace     Int?      @default(0) @map("lead_meeting_took_place")
+  leadMeetingWDeveloperDone Int?     @default(0) @map("lead_meeting_w_developer_done")
+  leadDeposit              Int?      @default(0) @map("lead_deposit")
+  leadTheFirstPaymentHasBeenMade Int? @default(0) @map("lead_the_first_payment_has_been_made")
+  leadClientGoalMet        Boolean?  @default(false) @map("lead_client_goal_met")
+  leadAfterSalesService    Boolean?  @default(false) @map("lead_after_sales_service")
+  leadClosedReasonAssigned String?   @map("lead_closed_reason_assigned")
+  
+  // ========================================
+  // LEAD AGENTS & CC (Агенты и колл-центр)
+  // ========================================
+  leadInitialAgent         String?   @map("lead_initial_agent")
+  leadLeadExchange         String?   @map("lead_lead_exchange")
+  leadLeadExchangeIteration String?  @map("lead_lead_exchange_iteration")
+  leadQualifiedByCC        String?   @map("lead_qualified_by_cc")
+  leadCCResponsibleUser    String?   @map("lead_cc_responsible_user")
+  leadConfirmedZoomByCC    String?   @map("lead_confirmed_zoom_by_cc")
+  
+  // ========================================
+  // LEAD QUALITY & TEST (Качество и тестирование)
+  // ========================================
+  leadIsTest               Boolean?  @default(false) @map("lead_is_test")
+  leadIsDuplicate          Boolean?  @default(false) @map("lead_is_duplicate")
+  leadQualityControl       String?   @map("lead_quality_control")
+  
+  // ========================================
+  // CONTACTS (Контакты)
+  // ========================================
+  contactsId               Int?      @map("contacts_id")
+  contactsPhones           String?   @map("contacts_phones")
+  
+  // ========================================
+  // LEAD PROPERTY INFO (Информация о недвижимости)
+  // ========================================
+  leadMarketRequest        String?   @map("lead_market_request")
+  leadPropertyType         String?   @map("lead_property_type")
+  leadPurposeOfPurchase    String?   @map("lead_purpose_of_purchase")
+  leadNumberOfBedrooms     String?   @map("lead_number_of_bedrooms")
+  leadPreferredAreas       String?   @map("lead_preferred_areas")
+  leadPrice                Decimal?  @map("lead_price")
+  
+  // ========================================
+  // LEAD ADDITIONAL INFO (Дополнительная информация)
+  // ========================================
+  leadCheckUser            String?   @map("lead_check_user")
+  leadЛидоруб              String?   @map("lead_лидоруб")
+  leadАгент                String?   @map("lead_агент")
+  leadCommentForAPartner   String?   @map("lead_comment_for_a_partner")
+  
+  // ========================================
+  // LEAD FORM & TRACKING (Формы и трекинг)
+  // ========================================
+  leadCheckbox             String?   @map("lead_checkbox")
+  leadTranid               String?   @map("lead_tranid")
+  leadMeetingTime          String?   @map("lead_meeting_time")
+  leadFormname             String?   @map("lead_formname")
+  leadFormid               String?   @map("lead_formid")
+  leadКудаОтправитьПрезентацию String? @map("lead_куда_отправить_презентацию")
+  leadКудаОтправитьКаталог String?   @map("lead_куда_отправить_каталог")
+  leadOrderid              String?   @map("lead_orderid")
+  leadPaymentid            String?   @map("lead_paymentid")
+  leadProducts             String?   @map("lead_products")
+  leadОбъявление           String?   @map("lead_объявление")
+  leadUrlОбъявления        String?   @map("lead_url_объявления")
+  leadKonturMeeting        String?   @map("lead_kontur_meeting")
+  
+  // ========================================
+  // LEGACY FIELDS (Устаревшие поля для совместимости)
+  // ========================================
+  leadSource               String?   @map("lead_source") // Для статистики
+  commission               Decimal?  @map("Commission")
+  cpl                      Decimal?  @map("CPL")
+  cplSnapshot              Decimal?  @map("cpl_snapshot")
+  callSuccess              String?   @map("call_success")
+  
+  // ========================================
+  // SYSTEM FIELDS (Системные поля)
+  // ========================================
+  raw                      Json?     // Сырые данные из AmoCRM
+  updatedAt                DateTime  @updatedAt
+
+  @@map("amo_events")
+  @@index([leadId])
+  @@index([eventCreatedAt])
+  @@index([eventType])
+  @@index([leadResponsibleUserId])
+  @@index([leadPipelineId])
+  @@index([leadStatusId])
+  @@index([dateCreated])
+}

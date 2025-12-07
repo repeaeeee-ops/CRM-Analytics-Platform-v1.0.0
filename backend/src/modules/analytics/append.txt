@@ -1,0 +1,41 @@
+    }
+
+    return recommendations;
+  }
+
+  async getEnhancedAnalytics(startDate: Date, endDate: Date) {
+    try {
+      const [summary, dataQuality, responseSpeed] = await Promise.all([
+        this.getDashboardSummary(startDate, endDate),
+        this.calculateEventsDataQuality(startDate, endDate),
+        this.getResponseSpeedAnalytics(startDate, endDate),
+      ]);
+
+      return {
+        ...summary,
+        dataQuality,
+        responseSpeed,
+      };
+    } catch (error) {
+      this.logger.error('Error getting enhanced analytics:', error);
+      throw error;
+    }
+  }
+
+  async syncEvents(startDate?: Date, endDate?: Date) {
+    const syncStart = startDate || new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+    const syncEnd = endDate || new Date();
+
+    return {
+      message: 'Events sync functionality is available through AmoEventsService',
+      endpoints: [
+        'POST /amo-events/sync - sync events for custom period',
+        'POST /amo-events/sync/recent - sync last 7 days',
+      ],
+      recommendedPeriod: {
+        startDate: syncStart.toISOString(),
+        endDate: syncEnd.toISOString(),
+      },
+    };
+  }
+}
