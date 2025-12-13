@@ -1,0 +1,38 @@
+========================================
+КОМАНДЫ ДЛЯ ОТПРАВКИ НА GITHUB
+========================================
+
+ШАГ 1: Убедитесь, что репозиторий "таблицапро" создан на GitHub.com
+   Откройте: https://github.com/new
+   Название: таблицапро
+   Нажмите: Create repository
+
+ШАГ 2: Выполните эти команды в PowerShell:
+
+git remote remove origin
+git remote add origin https://github.com/repeaeeee-ops/таблицапро.git
+git remote -v
+git push -u origin main
+
+========================================
+ВСЕ В ОДНОЙ СТРОКЕ (скопируйте и вставьте):
+========================================
+
+git remote remove origin; git remote add origin https://github.com/repeaeeee-ops/таблицапро.git; git remote -v; git push -u origin main
+
+========================================
+ЕСЛИ ПРОСИТ ПАРОЛЬ:
+========================================
+
+Username: repeaeeee-ops
+Password: Используйте Personal Access Token (не обычный пароль!)
+
+Создать токен: https://github.com/settings/tokens
+- Generate new token (classic)
+- Название: таблицапро-upload
+- Права: выберите "repo"
+- Generate token
+- Скопируйте токен и используйте как пароль
+
+========================================
+
