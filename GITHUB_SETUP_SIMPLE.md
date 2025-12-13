@@ -9,7 +9,7 @@
 
 1. Откройте в браузере: **https://github.com/new**
 2. Войдите в свой аккаунт (если не вошли)
-3. В поле **"Repository name"** введите: `таблицапро`
+3. В поле **"Repository name"** введите: `tablicapro`
 4. Выберите **Public** или **Private** (на ваше усмотрение)
 5. **НЕ** ставьте галочки на:
    - ❌ Add a README file
@@ -61,7 +61,7 @@ git push -u origin main
 ## Все команды одной строкой (скопировать и вставить):
 
 ```powershell
-git remote remove origin; git remote add origin https://github.com/repeaeeee-ops/таблицапро.git; git remote -v; git push -u origin main
+git remote remove origin; git remote add origin https://github.com/repeaeeee-ops/tablicapro.git; git remote -v; git push -u origin main
 ```
 
 ---

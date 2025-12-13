@@ -11,7 +11,7 @@
 
 1. Откройте в браузере: **https://github.com/new**
 2. Войдите в аккаунт `repeaeeee-ops` (если не вошли)
-3. В поле **"Repository name"** напишите: `таблицапро`
+3. В поле **"Repository name"** напишите: `tablicapro`
 4. Выберите **Public** или **Private**
 5. **НЕ ставьте галочки** на README, .gitignore, license
 6. Нажмите зеленую кнопку **"Create repository"**
@@ -34,7 +34,7 @@ git push -u origin main
 git remote remove origin
 
 # Добавить новый remote
-git remote add origin https://github.com/repeaeeee-ops/таблицапро.git
+git remote add origin https://github.com/repeaeeee-ops/tablicapro.git
 
 # Проверить настройки
 git remote -v
@@ -51,7 +51,7 @@ GitHub больше не принимает обычные пароли. Нуж�
 
 1. Идите на: https://github.com/settings/tokens
 2. Нажмите **"Generate new token" → "Generate new token (classic)"**
-3. Название: `таблицапро-upload`
+3. Название: `tablicapro-upload`
 4. Права: выберите ✅ **repo**
 5. Нажмите **"Generate token"** внизу
 6. **Скопируйте токен** (показывается только один раз!)
@@ -64,7 +64,7 @@ GitHub больше не принимает обычные пароли. Нуж�
 ## ✅ Проверка после отправки
 
 После успешной отправки ваш проект будет доступен по адресу:
-**https://github.com/repeaeeee-ops/таблицапро**
+**https://github.com/repeaeeee-ops/tablicapro**
 
 ---
 
