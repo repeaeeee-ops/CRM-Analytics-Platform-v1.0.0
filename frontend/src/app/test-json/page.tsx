@@ -7,7 +7,7 @@ export default function TestJsonPage() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    fetch('http://localhost:3000/amo-events?limit=3')
+    fetch('http://localhost:8000/amo-events?limit=3')
       .then(res => res.json())
       .then(result => {
         console.log('✅ RAW DATA:', result);

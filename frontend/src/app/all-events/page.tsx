@@ -13,6 +13,7 @@ interface Event {
   leadUrl: string;
   leadStatusName: string;
   leadResponsibleUserName: string;
+  leadResponsibleUserGroup: string;
   leadPipelineName: string;
   leadMarketRequest: string;
   leadPropertyType: string;
@@ -24,6 +25,7 @@ interface Event {
   leadRequestLocation: string;
   leadLanguage: string;
   leadPrice: number;
+  contactsId: number;
   contactsPhones: string;
   leadQualified: number;
   leadDeposit: number;
@@ -34,7 +36,6 @@ interface Event {
   leadFirstMessageSpeed: number;
   leadDateOfDeposit: string;
   leadPartnerId: string;
-  leadResponsibleUserGroup: string;
 }
 
 export default function AllEventsPage() {
@@ -69,7 +70,7 @@ export default function AllEventsPage() {
       if (filters.propertyType) params.append('propertyType', filters.propertyType);
       if (filters.qualified) params.append('isQualified', filters.qualified);
 
-      const response = await fetch(`http://localhost:3000/amo-events/advanced-search?${params}`);
+      const response = await fetch(`http://localhost:8000/amo-events/advanced-search?${params}`);
       const responseData = await response.json();
       
       if (responseData && Array.isArray(responseData.data)) {
@@ -91,7 +92,7 @@ export default function AllEventsPage() {
   };
 
   const exportToCSV = () => {
-    window.open(`http://localhost:3000/amo-events/export?limit=1000`, '_blank');
+    window.open(`http://localhost:8000/amo-events/export?limit=1000`, '_blank');
   };
 
   return (
@@ -208,6 +209,7 @@ export default function AllEventsPage() {
                   <th className="px-3 py-3 text-left font-semibold text-gray-700 bg-blue-100">Lead ID</th>
                   <th className="px-3 py-3 text-left font-semibold text-gray-700">Название сделки</th>
                   <th className="px-3 py-3 text-left font-semibold text-gray-700">Ответственный</th>
+                  <th className="px-3 py-3 text-left font-semibold text-gray-700 bg-indigo-50">AMO Group</th>
                   <th className="px-3 py-3 text-left font-semibold text-gray-700">Воронка</th>
                   <th className="px-3 py-3 text-left font-semibold text-gray-700 bg-yellow-50">Статус</th>
                   <th className="px-3 py-3 text-left font-semibold text-gray-700 bg-green-50">Локация</th>
@@ -218,6 +220,7 @@ export default function AllEventsPage() {
                   <th className="px-3 py-3 text-left font-semibold text-gray-700">Тип недвиж.</th>
                   <th className="px-3 py-3 text-left font-semibold text-gray-700 bg-orange-50">UTM Source</th>
                   <th className="px-3 py-3 text-left font-semibold text-gray-700">UTM Medium</th>
+                  <th className="px-3 py-3 text-left font-semibold text-gray-700 bg-gray-100">Контакты ID</th>
                   <th className="px-3 py-3 text-left font-semibold text-gray-700">Телефоны</th>
                   <th className="px-3 py-3 text-left font-semibold text-gray-700">Цена</th>
                   <th className="px-3 py-3 text-center font-semibold text-gray-700 bg-green-100">Квал.</th>
@@ -234,7 +237,7 @@ export default function AllEventsPage() {
                     className={`hover:bg-blue-50 transition ${index % 2 === 0 ? 'bg-white' : 'bg-gray-50'}`}
                   >
                     <td className="px-3 py-3 text-gray-600 whitespace-nowrap text-xs bg-gray-50">
-                      {new Date(event.eventCreatedAt * 1000).toLocaleString('ru-RU', {
+                      {new Date((typeof event.eventCreatedAt === 'number' ? event.eventCreatedAt : Number(event.eventCreatedAt) || 0) * 1000).toLocaleString('ru-RU', {
                         day: '2-digit',
                         month: '2-digit',
                         year: 'numeric',
@@ -271,6 +274,7 @@ export default function AllEventsPage() {
                       {event.leadName || 'Без названия'}
                     </td>
                     <td className="px-3 py-3 text-gray-700 text-sm">{event.leadResponsibleUserName || 'N/A'}</td>
+                    <td className="px-3 py-3 bg-indigo-50 text-sm font-medium text-indigo-900">{event.leadResponsibleUserGroup || '-'}</td>
                     <td className="px-3 py-3 text-gray-600 text-sm">{event.leadPipelineName || 'N/A'}</td>
                     <td className="px-3 py-3 bg-yellow-50">
                       <span className="text-xs font-medium text-gray-800">
@@ -285,6 +289,7 @@ export default function AllEventsPage() {
                     <td className="px-3 py-3 text-gray-700 text-sm">{event.leadPropertyType || '-'}</td>
                     <td className="px-3 py-3 bg-orange-50 text-xs font-mono text-gray-700">{event.leadUtmSource || '-'}</td>
                     <td className="px-3 py-3 text-xs font-mono text-gray-600">{event.leadUtmMedium || '-'}</td>
+                    <td className="px-3 py-3 bg-gray-100 text-xs font-mono text-gray-700">{event.contactsId || '-'}</td>
                     <td className="px-3 py-3 text-gray-600 text-xs font-mono">{event.contactsPhones || '-'}</td>
                     <td className="px-3 py-3 text-gray-900 font-bold text-sm">
                       {event.leadPrice ? `$${event.leadPrice.toLocaleString()}` : '-'}

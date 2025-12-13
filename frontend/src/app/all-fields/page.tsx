@@ -36,7 +36,7 @@ export default function AllFieldsPage() {
 
   const fetchEvents = async () => {
     try {
-      const response = await fetch('http://localhost:3000/amo-events?limit=500');
+      const response = await fetch('http://localhost:8000/amo-events?limit=500');
       const data = await response.json();
       console.log('✅ Data received:', data);
       setEvents(data.events || []);
@@ -49,7 +49,7 @@ export default function AllFieldsPage() {
 
   const fetchStats = async () => {
     try {
-      const response = await fetch('http://localhost:3000/amo-events/stats');
+      const response = await fetch('http://localhost:8000/amo-events/stats');
       setStats(await response.json());
     } catch (error) {
       console.error('Error fetching stats:', error);
@@ -59,7 +59,7 @@ export default function AllFieldsPage() {
   const syncMore = async (limit: number) => {
     setSyncing(true);
     try {
-      const response = await fetch(`http://localhost:3000/amo-events/sync/bulk?months=6&limit=${limit}`, { method: 'POST' });
+      const response = await fetch(`http://localhost:8000/amo-events/sync/bulk?months=6&limit=${limit}`, { method: 'POST' });
       const result = await response.json();
       alert(`✅ Синхронизация завершена!\n\nОбработано: ${result.processed} лидов\nВсего событий: ${result.totalEvents}`);
       fetchEvents();

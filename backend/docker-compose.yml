@@ -1,0 +1,47 @@
+version: '3.8'
+
+services:
+  # PostgreSQL Database
+  postgres:
+    image: postgres:16-alpine
+    container_name: crm-postgres
+    environment:
+      POSTGRES_USER: crm_user
+      POSTGRES_PASSWORD: crm_password
+      POSTGRES_DB: crm_analytics
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U crm_user"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Python Backend
+  backend:
+    build: .
+    container_name: crm-backend-python
+    ports:
+      - "3000:3000"
+    environment:
+      DATABASE_URL: postgresql://crm_user:crm_password@postgres:5432/crm_analytics
+      PORT: 3000
+      HOST: 0.0.0.0
+      DEBUG: "True"
+      AMOCRM_BASE_DOMAIN: ${AMOCRM_BASE_DOMAIN}
+      AMOCRM_CLIENT_ID: ${AMOCRM_CLIENT_ID}
+      AMOCRM_CLIENT_SECRET: ${AMOCRM_CLIENT_SECRET}
+      AMOCRM_REDIRECT_URI: ${AMOCRM_REDIRECT_URI}
+      CORS_ORIGINS: "http://localhost:3001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./tokens.json:/app/tokens.json
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+

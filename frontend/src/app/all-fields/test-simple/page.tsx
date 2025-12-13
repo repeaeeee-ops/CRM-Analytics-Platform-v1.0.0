@@ -13,8 +13,8 @@ export default function TestSimplePage() {
 
   const fetchEvents = async () => {
     try {
-      console.log('🔍 Fetching data from http://localhost:3000/amo-events?limit=10');
-      const response = await fetch('http://localhost:3000/amo-events?limit=10');
+      console.log('🔍 Fetching data from http://localhost:8000/amo-events?limit=10');
+      const response = await fetch('http://localhost:8000/amo-events?limit=10');
       
       if (!response.ok) {
         throw new Error(`HTTP error! status: ${response.status}`);

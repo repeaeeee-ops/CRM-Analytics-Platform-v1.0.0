@@ -1,67 +1,277 @@
-'use client';
+﻿'use client';
 
 import React, { useState, useEffect } from 'react';
 
-const TruncatedText = ({ text, maxLength = 50 }: { text: string | null | undefined; maxLength?: number }) => {
+const TruncatedText = React.memo(({ text, maxLength = 50 }: { text: string | null | undefined; maxLength?: number }) => {
   const [isExpanded, setIsExpanded] = useState(false);
-  if (!text) return <span className="text-gray-500">-</span>;
-  if (text.length <= maxLength) return <span className="text-gray-900">{text}</span>;
+  
+  const handleToggle = React.useCallback((e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsExpanded(prev => !prev);
+  }, []);
+  
+  // Всегда возвращаем один и тот же тип элемента для стабильности DOM
   return (
-    <div className="flex items-center gap-1">
-      <span className="text-gray-900">{isExpanded ? text : `${text.substring(0, maxLength)}...`}</span>
-      <button 
-        onClick={() => setIsExpanded(!isExpanded)} 
-        className="px-2 py-1 bg-blue-100 text-blue-700 rounded text-xs hover:bg-blue-200 font-bold"
-      >
-        {isExpanded ? '▲' : '▼'}
-      </button>
+    <div className="inline-block">
+      {!text ? (
+        <span className="text-gray-500">-</span>
+      ) : text.length <= maxLength ? (
+        <span className="text-gray-900">{text}</span>
+      ) : (
+        <div className="flex items-center gap-1">
+          <span className="text-gray-900">{isExpanded ? text : `${text.substring(0, maxLength)}...`}</span>
+          <button 
+            onClick={handleToggle}
+            type="button"
+            className="px-2 py-1 bg-blue-100 text-blue-700 rounded text-xs hover:bg-blue-200 font-bold"
+          >
+            {isExpanded ? '▲' : '▼'}
+          </button>
+        </div>
+      )}
     </div>
   );
-};
+}, (prevProps, nextProps) => {
+  // Кастомная функция сравнения для оптимизации
+  return prevProps.text === nextProps.text && prevProps.maxLength === nextProps.maxLength;
+});
+TruncatedText.displayName = 'TruncatedText';
+
+const ContactPhones = React.memo(({ phones }: { phones: string | null | undefined }) => {
+  const [isExpanded, setIsExpanded] = useState(false);
+  
+  // Parse phones - can be comma-separated string or JSON array
+  const phoneList: string[] = React.useMemo(() => {
+    if (!phones) return [];
+    
+    try {
+      if (typeof phones === 'string') {
+        // Try to parse as JSON first
+        try {
+          const parsed = JSON.parse(phones);
+          return Array.isArray(parsed) ? parsed : [phones];
+        } catch {
+          // If not JSON, split by comma
+          return phones.split(',').map(p => p.trim()).filter(p => p);
+        }
+      } else if (Array.isArray(phones)) {
+        return phones;
+      } else {
+        return [String(phones)];
+      }
+    } catch {
+      return [String(phones)];
+    }
+  }, [phones]);
+  
+  const handleToggle = React.useCallback((e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsExpanded(prev => !prev);
+  }, []);
+  
+  // Всегда возвращаем один и тот же тип элемента для стабильности DOM
+  if (!phones || !phoneList || phoneList.length === 0) {
+    return (
+      <div className="inline-block">
+        <span className="text-gray-500">-</span>
+      </div>
+    );
+  }
+  
+  if (phoneList.length === 1) {
+    return (
+      <div className="inline-block">
+        <span className="text-gray-900">{phoneList[0]}</span>
+      </div>
+    );
+  }
+  
+  return (
+    <div className="inline-block">
+      <div className="flex flex-col gap-1">
+        <div className="flex items-center gap-1">
+          <span className="text-gray-900">{phoneList[0]}</span>
+          <button 
+            onClick={handleToggle}
+            type="button"
+            className="px-2 py-1 bg-green-100 text-green-700 rounded text-xs hover:bg-green-200 font-bold"
+            title={`${phoneList.length} телефонов`}
+          >
+            {isExpanded ? '▲' : `+${phoneList.length - 1}`}
+          </button>
+        </div>
+        {isExpanded && (
+          <div className="flex flex-col gap-0.5 mt-1">
+            {phoneList.slice(1).map((phone, idx) => (
+              <span key={`phone-${phoneList[0]}-${idx}-${phone}`} className="text-gray-900 text-xs">{phone}</span>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}, (prevProps, nextProps) => {
+  // Кастомная функция сравнения для оптимизации
+  return prevProps.phones === nextProps.phones;
+});
+ContactPhones.displayName = 'ContactPhones';
 
 export default function AllDataPage() {
   const [events, setEvents] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    fetch('http://localhost:3000/amo-events?limit=500')
-      .then(res => res.json())
-      .then(data => {
-        console.log('✅ Data loaded:', data.events?.length);
-        console.log('✅ First event dates:', {
-          dateCreated: data.events?.[0]?.dateCreated,
-          eventCreatedAt: data.events?.[0]?.eventCreatedAt,
-          leadCreatedAt: data.events?.[0]?.leadCreatedAt
-        });
-        setEvents(data.events || []);
+    // Используем эндпоинт /amo-events/live для получения данных НАПРЯМУЮ из AmoCRM API
+    // Это обеспечивает актуальные данные с правильным маппингом полей
+    const timestamp = new Date().getTime();
+    
+    const loadData = async () => {
+      // Гарантируем, что loading всегда будет установлен в false
+      try {
+        console.log('📥 Загрузка данных...');
+        
+        // Сначала пробуем быстрый запрос к базе данных (8 секунд таймаут)
+        // Это обеспечит быструю загрузку, если live endpoint медленный
+        let data = null;
+        let source = 'database';
+        
+        try {
+          const controller = new AbortController();
+          const timeoutId = setTimeout(() => controller.abort(), 8000);
+          
+          const dbResponse = await fetch(`http://localhost:8000/amo-events?limit=200&_t=${timestamp}`, {
+            cache: 'no-cache',
+            signal: controller.signal,
+            headers: {
+              'Cache-Control': 'no-cache',
+              'Pragma': 'no-cache'
+            }
+          });
+          
+          clearTimeout(timeoutId);
+          
+          if (dbResponse.ok) {
+            const dbData = await dbResponse.json();
+            if (dbData.events && dbData.events.length > 0) {
+              data = dbData;
+              source = 'database';
+              console.log('✅ Data loaded from database:', dbData.events.length);
+            }
+          }
+        } catch (dbErr: any) {
+          if (dbErr.name !== 'AbortError') {
+            console.warn('⚠️  Database request failed:', dbErr.message);
+          }
+        }
+        
+        // Если данные из базы получены, используем их
+        // Параллельно пробуем получить live данные (но не ждем их)
+        if (!data || data.events.length === 0) {
+          console.log('📥 Trying live endpoint...');
+          try {
+            const liveController = new AbortController();
+            const liveTimeoutId = setTimeout(() => liveController.abort(), 12000);
+            
+            const liveResponse = await fetch(`http://localhost:8000/amo-events/live?_t=${timestamp}`, {
+              cache: 'no-cache',
+              signal: liveController.signal,
+              headers: {
+                'Cache-Control': 'no-cache',
+                'Pragma': 'no-cache'
+              }
+            });
+            
+            clearTimeout(liveTimeoutId);
+            
+            if (liveResponse.ok) {
+              const liveData = await liveResponse.json();
+              if (liveData.events && liveData.events.length > 0 && !liveData.error) {
+                data = liveData;
+                source = 'live';
+                console.log('✅ Data loaded from AmoCRM API (live):', liveData.events.length);
+              }
+            }
+          } catch (liveErr: any) {
+            if (liveErr.name !== 'AbortError') {
+              console.warn('⚠️  Live endpoint failed:', liveErr.message);
+            }
+          }
+        }
+        
+        if (data && data.events && data.events.length > 0) {
+          console.log(`✅ Using data from ${source}, total: ${data.total || data.events.length}`);
+          
+          setEvents(prev => {
+            const newEvents = data.events || [];
+            // Проверяем, что данные действительно изменились
+            if (prev.length === newEvents.length && 
+                prev.length > 0 && 
+                prev[0]?.event_id === newEvents[0]?.event_id) {
+              return prev; // Не обновляем, если данные те же
+            }
+            return newEvents;
+          });
+        } else {
+          console.warn('⚠️  No data received from any source');
+          setEvents([]);
+          // Показываем предупреждение только если это не первая загрузка
+          if (events.length === 0) {
+            console.warn('⚠️  Возможно, бэкенд не запущен. Проверьте, что сервер работает на порту 8000');
+          }
+        }
+        
+      } catch (err: any) {
+        console.error('❌ Error loading data:', err);
+        setEvents([]);
+      } finally {
+        // ВСЕГДА устанавливаем loading в false
         setLoading(false);
-      })
-      .catch(err => {
-        console.error('❌ Error:', err);
-        setLoading(false);
-      });
+      }
+    };
+    
+    loadData();
   }, []);
 
-  const formatDate = (timestamp: number | null | undefined) => {
+  const formatDate = React.useCallback((timestamp: number | null | undefined) => {
     if (!timestamp) return <span className="text-gray-500">-</span>;
-    const date = new Date(timestamp * 1000);
-    return <span className="text-gray-900">{date.toLocaleString('ru-RU', {
-      day: '2-digit',
-      month: '2-digit',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit'
-    })}</span>;
-  };
+    try {
+      const date = new Date(timestamp * 1000);
+      const formatted = date.toLocaleString('ru-RU', {
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit'
+      });
+      return <span className="text-gray-900">{formatted}</span>;
+    } catch {
+      return <span className="text-gray-500">-</span>;
+    }
+  }, []);
 
-  const formatBool = (value: any) => {
+  const formatBool = React.useCallback((value: any) => {
     if (value === 1 || value === true) return <span className="text-green-600 font-bold text-lg">✓</span>;
     if (value === 0 || value === false) return <span className="text-gray-400">-</span>;
     return <span className="text-gray-500">{value || '-'}</span>;
-  };
+  }, []);
 
   if (loading) {
-    return <div className="p-8 text-2xl font-bold">⏳ Загрузка данных...</div>;
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-blue-50 to-blue-100 flex items-center justify-center">
+        <div className="text-center bg-white p-8 rounded-lg shadow-xl max-w-md">
+          <div className="animate-spin rounded-full h-16 w-16 border-b-4 border-blue-600 mx-auto mb-4"></div>
+          <h2 className="text-2xl font-bold text-gray-800 mb-2">⏳ Загрузка данных...</h2>
+          <p className="text-sm text-gray-600 mt-4">
+            Если загрузка не завершается, проверьте, что бэкенд запущен на порту 8000
+          </p>
+          <p className="text-xs text-gray-500 mt-2">
+            Запустите бэкенд командой: <code className="bg-gray-100 px-2 py-1 rounded">python -m uvicorn app.main:app --port 8000</code>
+          </p>
+        </div>
+      </div>
+    );
   }
 
   return (
@@ -76,12 +286,20 @@ export default function AllDataPage() {
               Всего в БД: <span className="font-bold text-yellow-300">1328</span>
             </p>
           </div>
-          <button 
-            onClick={() => window.location.reload()} 
-            className="px-6 py-3 bg-white text-blue-700 rounded-lg hover:bg-blue-50 font-bold shadow-lg"
-          >
-            🔄 Обновить
-          </button>
+          <div className="flex gap-2">
+            <a
+              href="/zoom-meetings"
+              className="px-6 py-3 bg-green-600 text-white rounded-lg hover:bg-green-700 font-bold shadow-lg"
+            >
+              📹 Zoom Meetings
+            </a>
+            <button 
+              onClick={() => window.location.reload()} 
+              className="px-6 py-3 bg-white text-blue-700 rounded-lg hover:bg-blue-50 font-bold shadow-lg"
+            >
+              🔄 Обновить
+            </button>
+          </div>
         </div>
       </div>
 
@@ -89,7 +307,7 @@ export default function AllDataPage() {
       <div className="p-4">
         <div className="bg-white rounded-lg shadow-xl border-2 border-gray-300" style={{maxHeight: 'calc(100vh - 140px)'}}>
           <div className="overflow-auto" style={{maxHeight: 'calc(100vh - 140px)', width: '100%'}}>
-            <table className="border-collapse" style={{tableLayout: 'auto', minWidth: '100%'}}>
+            <table className="border-collapse" style={{tableLayout: 'auto', minWidth: '100%'}} key={`table-${events.length}`}>
               <thead className="sticky top-0 z-40">
                 {/* Row 1: English field names */}
                 <tr className="bg-gray-900 text-white">
@@ -275,13 +493,6 @@ export default function AllDataPage() {
                   <th className="px-3 py-2 text-left border border-gray-700 text-xs whitespace-nowrap"></th>
                   <th className="px-3 py-2 text-left border border-gray-700 text-xs whitespace-nowrap"></th>
                   <th className="px-3 py-2 text-left border border-gray-700 text-xs whitespace-nowrap"></th>
-                  <th className="px-3 py-2 text-left border border-gray-700 text-xs whitespace-nowrap"></th>
-                  <th className="px-3 py-2 text-left border border-gray-700 text-xs whitespace-nowrap"></th>
-                  <th className="px-3 py-2 text-left border border-gray-700 text-xs whitespace-nowrap"></th>
-                  <th className="px-3 py-2 text-left border border-gray-700 text-xs whitespace-nowrap"></th>
-                  <th className="px-3 py-2 text-left border border-gray-700 text-xs whitespace-nowrap"></th>
-                  <th className="px-3 py-2 text-left border border-gray-700 text-xs whitespace-nowrap"></th>
-                  <th className="px-3 py-2 text-left border border-gray-700 text-xs whitespace-nowrap"></th>
                   <th className="px-3 py-2 text-center border border-gray-700 text-xs whitespace-nowrap"></th>
                   <th className="px-3 py-2 text-left border border-gray-700 text-xs whitespace-nowrap"></th>
                   <th className="px-3 py-2 text-left border border-gray-700 text-xs whitespace-nowrap"></th>
@@ -289,107 +500,138 @@ export default function AllDataPage() {
                   <th className="px-3 py-2 text-left border border-gray-700 text-xs whitespace-nowrap"></th>
                 </tr>
               </thead>
-              <tbody>
-                {events.map((e, idx) => (
-                  <tr key={e.id || idx} className={idx % 2 === 0 ? 'bg-white hover:bg-blue-50' : 'bg-gray-50 hover:bg-blue-100'}>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.dateCreated ? new Date(e.dateCreated).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : <span className="text-gray-500">-</span>}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.eventId || <span className="text-gray-500">-</span>}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{formatDate(e.eventCreatedAt)}</td>
-                    <td className="px-3 py-2 border border-gray-200 whitespace-nowrap"><span className="px-2 py-1 bg-gradient-to-r from-blue-500 to-blue-600 text-white rounded text-xs font-bold">{e.eventType || '-'}</span></td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.eventCreatedByName || <span className="text-gray-500">-</span>}</td>
-                    <td className="px-3 py-2 border border-gray-200 whitespace-nowrap">{e.leadId ? <a href={e.leadUrl || `https://ibgpropertyhkt.amocrm.ru/leads/detail/${e.leadId}`} target="_blank" rel="noopener noreferrer" className="text-blue-700 hover:underline font-bold">{e.leadId}</a> : <span className="text-gray-500">-</span>}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{formatDate(e.leadCreatedAt)}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{formatDate(e.leadUpdatedAt)}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.leadResponsibleUserName || <span className="text-gray-500">-</span>}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.leadPipelineName || <span className="text-gray-500">-</span>}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs font-bold text-gray-900 whitespace-nowrap">{e.leadStatusName || <span className="text-gray-500">-</span>}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.leadRequestLocation || <span className="text-gray-500">-</span>}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.leadCustomerCategory || <span className="text-gray-500">-</span>}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.leadLeadSource || <span className="text-gray-500">-</span>}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs"><TruncatedText text={e.leadSourceDetails} maxLength={40} /></td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.leadLanguage || <span className="text-gray-500">-</span>}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.leadMeeting || <span className="text-gray-500">-</span>}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.leadDealType || <span className="text-gray-500">-</span>}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.leadDeclineReason || <span className="text-gray-500">-</span>}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.leadFirstCallSpeed || <span className="text-gray-500">-</span>}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.leadFirstMessageSpeed || <span className="text-gray-500">-</span>}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{formatDate(e.leadDateOfDeposit)}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.leadPartnerId || <span className="text-gray-500">-</span>}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.leadUtmSource || <span className="text-gray-500">-</span>}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.leadUtmMedium || <span className="text-gray-500">-</span>}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.leadUtmCampaign || <span className="text-gray-500">-</span>}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.leadUtmTerm || <span className="text-gray-500">-</span>}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.leadUtmContent || <span className="text-gray-500">-</span>}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.leadUtmReferrer || <span className="text-gray-500">-</span>}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-center text-xs text-gray-900 whitespace-nowrap">{formatBool(e.leadNewLead)}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-center text-xs text-gray-900 whitespace-nowrap">{formatBool(e.leadTakenIntoWork)}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-center text-xs text-gray-900 whitespace-nowrap">{formatBool(e.leadNoAnswer)}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-center text-xs text-gray-900 whitespace-nowrap">{formatBool(e.leadClientResponded)}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-center text-xs text-gray-900 whitespace-nowrap">{formatBool(e.leadQualified)}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-center text-xs text-gray-900 whitespace-nowrap">{formatBool(e.leadMeetingIsScheduled)}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-center text-xs text-gray-900 whitespace-nowrap">{formatBool(e.leadMeetingTookPlace)}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-center text-xs text-gray-900 whitespace-nowrap">{formatBool(e.leadMeetingWDeveloperDone)}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-center text-xs text-gray-900 whitespace-nowrap">{formatBool(e.leadDeposit)}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-center text-xs text-gray-900 whitespace-nowrap">{formatBool(e.leadTheFirstPaymentHasBeenMade)}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-center text-xs text-gray-900 whitespace-nowrap">{formatBool(e.leadClientGoalMet)}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-center text-xs text-gray-900 whitespace-nowrap">{formatBool(e.leadAfterSalesService)}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.leadClosedReasonAssigned || <span className="text-gray-500">-</span>}</td>
+              <tbody key={`tbody-${events.length}`}>
+                {events.length > 0 ? events.map((e, idx) => {
+                  // Создаем стабильный ключ для каждой строки - КРИТИЧЕСКИ ВАЖНО для предотвращения ошибок removeChild
+                  const rowKey = e.event_id ? `event-${e.event_id}` : e.lead_id ? `lead-${e.lead_id}-${idx}` : `row-${idx}`;
+                  return (
+                  <tr key={rowKey} className={idx % 2 === 0 ? 'bg-white hover:bg-blue-50' : 'bg-gray-50 hover:bg-blue-100'}>
+                    <td className="px-3 py-2 border border-gray-200 text-xs whitespace-nowrap">
+                      {e.date_created ? (
+                        <span className="text-gray-900">
+                          {new Date(e.date_created).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                        </span>
+                      ) : (
+                        <span className="text-gray-500">-</span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.event_id || <span className="text-gray-500">-</span>}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs whitespace-nowrap">{formatDate(e.event_created_at)}</td>
+                    <td className="px-3 py-2 border border-gray-200 whitespace-nowrap"><span className="px-2 py-1 bg-gradient-to-r from-blue-500 to-blue-600 text-white rounded text-xs font-bold">{e.event_type || '-'}</span></td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.event_created_by_name || <span className="text-gray-500">-</span>}</td>
+                    <td className="px-3 py-2 border border-gray-200 whitespace-nowrap">
+                      {e.lead_id ? (
+                        <a 
+                          href={e.lead_url || `https://ibgpropertyhkt.amocrm.ru/leads/detail/${e.lead_id}`} 
+                          target="_blank" 
+                          rel="noopener noreferrer" 
+                          className="text-blue-700 hover:underline font-bold"
+                        >
+                          {e.lead_id}
+                        </a>
+                      ) : (
+                        <span className="text-gray-500">-</span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs whitespace-nowrap">{formatDate(e.lead_created_at)}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs whitespace-nowrap">{formatDate(e.lead_updated_at)}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_responsible_user_name || <span className="text-gray-500">-</span>}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_pipeline_name || <span className="text-gray-500">-</span>}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs font-bold text-gray-900 whitespace-nowrap">{e.lead_status_name || <span className="text-gray-500">-</span>}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_request_location || <span className="text-gray-500">-</span>}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_customer_category || <span className="text-gray-500">-</span>}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_lead_source || <span className="text-gray-500">-</span>}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs"><TruncatedText text={e.lead_source_details} maxLength={40} /></td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_language || <span className="text-gray-500">-</span>}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_meeting || <span className="text-gray-500">-</span>}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_deal_type || <span className="text-gray-500">-</span>}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_decline_reason || <span className="text-gray-500">-</span>}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_first_call_speed || <span className="text-gray-500">-</span>}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_first_message_speed || <span className="text-gray-500">-</span>}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs whitespace-nowrap">{formatDate(e.lead_date_of_deposit)}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_partner_id || <span className="text-gray-500">-</span>}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_utm_source || <span className="text-gray-500">-</span>}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_utm_medium || <span className="text-gray-500">-</span>}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_utm_campaign || <span className="text-gray-500">-</span>}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_utm_term || <span className="text-gray-500">-</span>}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_utm_content || <span className="text-gray-500">-</span>}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_utm_referrer || <span className="text-gray-500">-</span>}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-center text-xs whitespace-nowrap">{formatBool(e.lead_new_lead)}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-center text-xs whitespace-nowrap">{formatBool(e.lead_taken_into_work)}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-center text-xs whitespace-nowrap">{formatBool(e.lead_no_answer)}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-center text-xs whitespace-nowrap">{formatBool(e.lead_client_responded)}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-center text-xs whitespace-nowrap">{formatBool(e.lead_qualified)}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-center text-xs whitespace-nowrap">{formatBool(e.lead_meeting_is_scheduled)}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-center text-xs whitespace-nowrap">{formatBool(e.lead_meeting_took_place)}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-center text-xs whitespace-nowrap">{formatBool(e.lead_meeting_w_developer_done)}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-center text-xs whitespace-nowrap">{formatBool(e.lead_deposit)}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-center text-xs whitespace-nowrap">{formatBool(e.lead_the_first_payment_has_been_made)}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-center text-xs whitespace-nowrap">{formatBool(e.lead_client_goal_met)}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-center text-xs whitespace-nowrap">{formatBool(e.lead_after_sales_service)}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_closed_reason_assigned || <span className="text-gray-500">-</span>}</td>
                     <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap"><span className="text-gray-500">-</span></td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.leadInitialAgent || <span className="text-gray-500">-</span>}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.leadLeadExchangeIteration || <span className="text-gray-500">-</span>}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.leadQualifiedByCC || <span className="text-gray-500">-</span>}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.leadCCResponsibleUser || <span className="text-gray-500">-</span>}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_initial_agent || <span className="text-gray-500">-</span>}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_lead_exchange_iteration || <span className="text-gray-500">-</span>}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_qualified_by_cc || <span className="text-gray-500">-</span>}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_cc_responsible_user || <span className="text-gray-500">-</span>}</td>
                     <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap"><span className="text-gray-500">-</span></td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.leadConfirmedZoomByCC || <span className="text-gray-500">-</span>}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_confirmed_zoom_by_cc || <span className="text-gray-500">-</span>}</td>
                     <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap"><span className="text-gray-500">-</span></td>
-                    <td className="px-3 py-2 border border-gray-200 text-center text-xs text-gray-900 whitespace-nowrap">{formatBool(e.leadIsTest)}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-center text-xs text-gray-900 whitespace-nowrap">{formatBool(e.leadIsDuplicate)}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-center text-xs whitespace-nowrap">{formatBool(e.lead_is_test)}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-center text-xs whitespace-nowrap">{formatBool(e.lead_is_duplicate)}</td>
                     <td className="px-3 py-2 border border-gray-200 text-center text-xs text-gray-900 whitespace-nowrap"><span className="text-gray-500">-</span></td>
                     <td className="px-3 py-2 border border-gray-200 text-center text-xs text-gray-900 whitespace-nowrap"><span className="text-gray-500">-</span></td>
                     <td className="px-3 py-2 border border-gray-200 text-center text-xs text-gray-900 whitespace-nowrap"><span className="text-gray-500">-</span></td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.eventOldStatusId || <span className="text-gray-500">-</span>}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.leadSource || <span className="text-gray-500">-</span>}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.leadResponsibleUserGroup || <span className="text-gray-500">-</span>}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.contactsId || <span className="text-gray-500">-</span>}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.contactsPhones || <span className="text-gray-500">-</span>}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-center text-xs whitespace-nowrap">{formatBool(e.leadStatusActive)}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs font-semibold"><TruncatedText text={e.leadName} maxLength={50} /></td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.leadMarketRequest || <span className="text-gray-500">-</span>}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.leadPropertyType || <span className="text-gray-500">-</span>}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.leadLeadExchange || <span className="text-gray-500">-</span>}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.leadPurposeOfPurchase || <span className="text-gray-500">-</span>}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.leadCheckUser || <span className="text-gray-500">-</span>}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs whitespace-nowrap">{formatDate(e.leadDateOfStart)}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.leadЛидоруб || <span className="text-gray-500">-</span>}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.leadNumberOfBedrooms || <span className="text-gray-500">-</span>}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.leadPreferredAreas || <span className="text-gray-500">-</span>}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs"><TruncatedText text={e.leadCommentForAPartner} maxLength={40} /></td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.leadАгент || <span className="text-gray-500">-</span>}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.leadQualityControl || <span className="text-gray-500">-</span>}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.leadCheckbox || <span className="text-gray-500">-</span>}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.leadTranid || <span className="text-gray-500">-</span>}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.leadYmUid || <span className="text-gray-500">-</span>}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs"><TruncatedText text={e.leadCookies} maxLength={50} /></td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs"><TruncatedText text={e.leadReferer} maxLength={40} /></td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.leadMeetingTime || <span className="text-gray-500">-</span>}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.leadFormname || <span className="text-gray-500">-</span>}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.leadFormid || <span className="text-gray-500">-</span>}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.leadКудаОтправитьПрезентацию || <span className="text-gray-500">-</span>}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.leadOrderid || <span className="text-gray-500">-</span>}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.leadPaymentid || <span className="text-gray-500">-</span>}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.leadProducts || <span className="text-gray-500">-</span>}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.leadPrice || <span className="text-gray-500">-</span>}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.leadКудаОтправитьКаталог || <span className="text-gray-500">-</span>}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-center text-xs whitespace-nowrap">{formatBool(e.leadIsDuplicate)}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.leadReferrer || <span className="text-gray-500">-</span>}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.leadChatRespSpeed || <span className="text-gray-500">-</span>}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.leadGclientid || <span className="text-gray-500">-</span>}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.leadGclid || <span className="text-gray-500">-</span>}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.leadОбъявление || <span className="text-gray-500">-</span>}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs"><TruncatedText text={e.leadUrlОбъявления} maxLength={40} /></td>
-                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.leadKonturMeeting || <span className="text-gray-500">-</span>}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.event_old_status_id || <span className="text-gray-500">-</span>}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_source || <span className="text-gray-500">-</span>}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_responsible_user_group || <span className="text-gray-500">-</span>}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.contacts_id || <span className="text-gray-500">-</span>}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs"><ContactPhones phones={e.contacts_phones} /></td>
+                    <td className="px-3 py-2 border border-gray-200 text-center text-xs whitespace-nowrap">{formatBool(e.lead_status_active)}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs font-semibold"><TruncatedText text={e.lead_name} maxLength={50} /></td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_market_request || <span className="text-gray-500">-</span>}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_property_type || <span className="text-gray-500">-</span>}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_lead_exchange || <span className="text-gray-500">-</span>}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_purpose_of_purchase || <span className="text-gray-500">-</span>}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_check_user || <span className="text-gray-500">-</span>}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs whitespace-nowrap">{formatDate(e.lead_date_of_start)}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_лидоруб || <span className="text-gray-500">-</span>}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_number_of_bedrooms || <span className="text-gray-500">-</span>}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_preferred_areas || <span className="text-gray-500">-</span>}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs"><TruncatedText text={e.lead_comment_for_a_partner} maxLength={40} /></td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_агент || <span className="text-gray-500">-</span>}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_quality_control || <span className="text-gray-500">-</span>}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_checkbox || <span className="text-gray-500">-</span>}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_tranid || <span className="text-gray-500">-</span>}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_ym_uid || <span className="text-gray-500">-</span>}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs"><TruncatedText text={e.lead_cookies} maxLength={50} /></td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs"><TruncatedText text={e.lead_referer} maxLength={40} /></td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_meeting_time || <span className="text-gray-500">-</span>}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_formname || <span className="text-gray-500">-</span>}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_formid || <span className="text-gray-500">-</span>}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_куда_отправить_презентацию || <span className="text-gray-500">-</span>}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_orderid || <span className="text-gray-500">-</span>}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_paymentid || <span className="text-gray-500">-</span>}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_products || <span className="text-gray-500">-</span>}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_price || <span className="text-gray-500">-</span>}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_куда_отправить_каталог || <span className="text-gray-500">-</span>}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-center text-xs whitespace-nowrap">{formatBool(e.lead_is_duplicate)}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_referrer || <span className="text-gray-500">-</span>}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_chat_resp_speed || <span className="text-gray-500">-</span>}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_gclientid || <span className="text-gray-500">-</span>}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_gclid || <span className="text-gray-500">-</span>}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_объявление || <span className="text-gray-500">-</span>}</td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs"><TruncatedText text={e.lead_url_объявления} maxLength={40} /></td>
+                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_kontur_meeting || <span className="text-gray-500">-</span>}</td>
                   </tr>
-                ))}
+                  );
+                }) : (
+                  <tr key="empty">
+                    <td colSpan={92} className="px-3 py-8 text-center text-gray-500">
+                      Нет данных для отображения
+                    </td>
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>
@@ -413,3 +655,5 @@ export default function AllDataPage() {
     </div>
   );
 }
+
+

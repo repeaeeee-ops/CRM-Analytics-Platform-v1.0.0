@@ -1,0 +1,106 @@
+# Скрипт конвертации camelCase в snake_case
+$filePath = "src\app\all-data\page.tsx"
+
+$content = Get-Content $filePath -Raw -Encoding UTF8
+
+# Изменить URL API
+$content = $content -replace 'http://localhost:3000/amo-events', 'http://localhost:8000/amo-events'
+
+# Заменить все camelCase на snake_case
+$replacements = @{
+    'e\.dateCreated' = 'e.date_created'
+    'e\.eventId' = 'e.event_id'
+    'e\.eventType' = 'e.event_type'
+    'e\.eventCreatedAt' = 'e.event_created_at'
+    'e\.eventCreatedByName' = 'e.event_created_by_name'
+    'e\.leadId' = 'e.lead_id'
+    'e\.leadUrl' = 'e.lead_url'
+    'e\.leadName' = 'e.lead_name'
+    'e\.leadCreatedAt' = 'e.lead_created_at'
+    'e\.leadUpdatedAt' = 'e.lead_updated_at'
+    'e\.leadResponsibleUserName' = 'e.lead_responsible_user_name'
+    'e\.leadPipelineName' = 'e.lead_pipeline_name'
+    'e\.leadStatusName' = 'e.lead_status_name'
+    'e\.leadRequestLocation' = 'e.lead_request_location'
+    'e\.leadCustomerCategory' = 'e.lead_customer_category'
+    'e\.leadLeadSource' = 'e.lead_lead_source'
+    'e\.leadSourceDetails' = 'e.lead_source_details'
+    'e\.leadLanguage' = 'e.lead_language'
+    'e\.leadMeeting' = 'e.lead_meeting'
+    'e\.leadDealType' = 'e.lead_deal_type'
+    'e\.leadDeclineReason' = 'e.lead_decline_reason'
+    'e\.leadFirstCallSpeed' = 'e.lead_first_call_speed'
+    'e\.leadFirstMessageSpeed' = 'e.lead_first_message_speed'
+    'e\.leadDateOfDeposit' = 'e.lead_date_of_deposit'
+    'e\.leadPartnerId' = 'e.lead_partner_id'
+    'e\.leadUtmSource' = 'e.lead_utm_source'
+    'e\.leadUtmMedium' = 'e.lead_utm_medium'
+    'e\.leadUtmCampaign' = 'e.lead_utm_campaign'
+    'e\.leadUtmTerm' = 'e.lead_utm_term'
+    'e\.leadUtmContent' = 'e.lead_utm_content'
+    'e\.leadUtmReferrer' = 'e.lead_utm_referrer'
+    'e\.leadNewLead' = 'e.lead_new_lead'
+    'e\.leadTakenIntoWork' = 'e.lead_taken_into_work'
+    'e\.leadNoAnswer' = 'e.lead_no_answer'
+    'e\.leadClientResponded' = 'e.lead_client_responded'
+    'e\.leadQualified' = 'e.lead_qualified'
+    'e\.leadMeetingIsScheduled' = 'e.lead_meeting_is_scheduled'
+    'e\.leadMeetingTookPlace' = 'e.lead_meeting_took_place'
+    'e\.leadMeetingWDeveloperDone' = 'e.lead_meeting_w_developer_done'
+    'e\.leadDeposit' = 'e.lead_deposit'
+    'e\.leadTheFirstPaymentHasBeenMade' = 'e.lead_the_first_payment_has_been_made'
+    'e\.leadClientGoalMet' = 'e.lead_client_goal_met'
+    'e\.leadAfterSalesService' = 'e.lead_after_sales_service'
+    'e\.leadClosedReasonAssigned' = 'e.lead_closed_reason_assigned'
+    'e\.leadInitialAgent' = 'e.lead_initial_agent'
+    'e\.leadLeadExchange' = 'e.lead_lead_exchange'
+    'e\.leadLeadExchangeIteration' = 'e.lead_lead_exchange_iteration'
+    'e\.leadQualifiedByCc' = 'e.lead_qualified_by_cc'
+    'e\.leadCcResponsibleUser' = 'e.lead_cc_responsible_user'
+    'e\.leadConfirmedZoomByCc' = 'e.lead_confirmed_zoom_by_cc'
+    'e\.leadIsTest' = 'e.lead_is_test'
+    'e\.leadIsDuplicate' = 'e.lead_is_duplicate'
+    'e\.leadMarketRequest' = 'e.lead_market_request'
+    'e\.leadPropertyType' = 'e.lead_property_type'
+    'e\.leadPurposeOfPurchase' = 'e.lead_purpose_of_purchase'
+    'e\.leadCheckUser' = 'e.lead_check_user'
+    'e\.leadDateOfStart' = 'e.lead_date_of_start'
+    'e\.leadNumberOfBedrooms' = 'e.lead_number_of_bedrooms'
+    'e\.leadPreferredAreas' = 'e.lead_preferred_areas'
+    'e\.leadCommentForAPartner' = 'e.lead_comment_for_a_partner'
+    'e\.leadPrice' = 'e.lead_price'
+    'e\.leadQualityControl' = 'e.lead_quality_control'
+    'e\.leadCheckbox' = 'e.lead_checkbox'
+    'e\.leadTranid' = 'e.lead_tranid'
+    'e\.leadYmUid' = 'e.lead_ym_uid'
+    'e\.leadCookies' = 'e.lead_cookies'
+    'e\.leadReferer' = 'e.lead_referer'
+    'e\.leadReferrer' = 'e.lead_referrer'
+    'e\.leadGclientid' = 'e.lead_gclientid'
+    'e\.leadGclid' = 'e.lead_gclid'
+    'e\.leadMeetingTime' = 'e.lead_meeting_time'
+    'e\.leadFormname' = 'e.lead_formname'
+    'e\.leadFormid' = 'e.lead_formid'
+    'e\.leadOrderid' = 'e.lead_orderid'
+    'e\.leadPaymentid' = 'e.lead_paymentid'
+    'e\.leadProducts' = 'e.lead_products'
+    'e\.leadKonturMeeting' = 'e.lead_kontur_meeting'
+    'e\.leadStatusActive' = 'e.lead_status_active'
+    'e\.contactsPhones' = 'e.contacts_phones'
+    'e\.commission' = 'e.commission'
+    'e\.cpl' = 'e.cpl'
+    'e\.cplSnapshot' = 'e.cpl_snapshot'
+    'e\.callSuccess' = 'e.call_success'
+    'e\.eventOldStatusId' = 'e.event_old_status_id'
+    'e\.contactsId' = 'e.contacts_id'
+}
+
+foreach ($key in $replacements.Keys) {
+    $content = $content -replace $key, $replacements[$key]
+}
+
+Set-Content $filePath -Value $content -Encoding UTF8
+
+Write-Host "CONVERTED TO SNAKE_CASE!" -ForegroundColor Green
+Write-Host "Refresh browser: Ctrl+Shift+R" -ForegroundColor Cyan
+

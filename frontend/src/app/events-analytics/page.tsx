@@ -67,7 +67,7 @@ export default function EventsAnalyticsPage() {
   const handleSync = async () => {
     setSyncing(true);
     try {
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3000'}/amo-events/sync/quick`, {
+      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'}/amo-events/sync/quick`, {
         method: 'POST'
       });
       if (response.ok) {
