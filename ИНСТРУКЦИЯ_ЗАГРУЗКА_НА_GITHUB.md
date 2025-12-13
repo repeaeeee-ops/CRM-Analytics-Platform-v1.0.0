@@ -17,14 +17,12 @@
 # Удалить старый remote (если нужно)
 git remote remove origin
 
-# Добавить новый remote с вашим именем пользователя GitHub
-git remote add origin https://github.com/ВАШЕ_ИМЯ_ПОЛЬЗОВАТЕЛЯ/таблицапро.git
+# Добавить новый remote (имя пользователя: repeaeeee-ops)
+git remote add origin https://github.com/repeaeeee-ops/таблицапро.git
 
 # Или если используете SSH:
-# git remote add origin git@github.com:ВАШЕ_ИМЯ_ПОЛЬЗОВАТЕЛЯ/таблицапро.git
+# git remote add origin git@github.com:repeaeeee-ops/таблицапро.git
 ```
-
-**Замените `ВАШЕ_ИМЯ_ПОЛЬЗОВАТЕЛЯ` на ваш реальный username на GitHub!**
 
 ## Шаг 3: Отправка кода на GitHub
 
@@ -49,7 +47,7 @@ git push -u origin main
 ## Готово!
 
 После выполнения всех шагов ваш проект будет доступен по адресу:
-**https://github.com/ВАШЕ_ИМЯ_ПОЛЬЗОВАТЕЛЯ/таблицапро**
+**https://github.com/repeaeeee-ops/таблицапро**
 
 ---
 
