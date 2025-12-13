@@ -26,14 +26,14 @@
 ### Команда 1: Настроить remote
 ```powershell
 git remote remove origin
-git remote add origin https://github.com/repeaeeee-ops/таблицапро.git
+git remote add origin https://github.com/repeaeeee-ops/tablicapro.git
 ```
 
 ### Команда 2: Проверить настройку
 ```powershell
 git remote -v
 ```
-Должны увидеть две строки с `repeaeeee-ops/таблицапро.git`
+Должны увидеть две строки с `repeaeeee-ops/tablicapro.git`
 
 ### Команда 3: Отправить код
 ```powershell
@@ -50,7 +50,7 @@ git push -u origin main
 
 1. Идите на: https://github.com/settings/tokens
 2. Нажмите **"Generate new token" → "Generate new token (classic)"**
-3. Название: `crm-platform-upload`
+3. Название: `tablicapro-upload`
 4. Выберите права: ✅ **repo** (достаточно)
 5. Нажмите **"Generate token"**
 6. **Скопируйте токен** (он показывается только один раз!)
