@@ -1,4 +1,4 @@
-﻿'use client';
+'use client';
 
 import React, { useState, useEffect } from 'react';
 
@@ -203,6 +203,27 @@ export default function AllDataPage() {
         if (data && data.events && data.events.length > 0) {
           console.log(`✅ Using data from ${source}, total: ${data.total || data.events.length}`);
           
+          // ДИАГНОСТИКА: Проверяем порядок полей в первой строке данных
+          if (data.events.length > 0) {
+            const firstEvent = data.events[0];
+            const keys = Object.keys(firstEvent);
+            console.log('🔍 DIAGNOSTIC: First event keys order (first 20):', keys.slice(0, 20));
+            console.log('🔍 DIAGNOSTIC: Critical fields positions:', {
+              'event_old_status_id': keys.indexOf('event_old_status_id'),
+              'lead_source': keys.indexOf('lead_source'),
+              'lead_responsible_user_group': keys.indexOf('lead_responsible_user_group'),
+              'contacts_id': keys.indexOf('contacts_id'),
+              'contacts_phones': keys.indexOf('contacts_phones'),
+            });
+            console.log('🔍 DIAGNOSTIC: Critical fields values:', {
+              'event_old_status_id': firstEvent.event_old_status_id,
+              'lead_source': firstEvent.lead_source,
+              'lead_responsible_user_group': firstEvent.lead_responsible_user_group,
+              'contacts_id': firstEvent.contacts_id,
+              'contacts_phones': firstEvent.contacts_phones,
+            });
+          }
+          
           setEvents(prev => {
             const newEvents = data.events || [];
             // Проверяем, что данные действительно изменились
@@ -280,7 +301,7 @@ export default function AllDataPage() {
       <div className="sticky top-0 z-50 bg-gradient-to-r from-blue-600 to-blue-800 shadow-lg p-4 border-b-4 border-blue-900">
         <div className="flex justify-between items-center">
           <div>
-            <h1 className="text-3xl font-bold text-white">📊 Полная таблица AmoCRM (92 поля)</h1>
+            <h1 className="text-3xl font-bold text-white">📊 Аналитика IBG</h1>
             <p className="text-blue-100 mt-1">
               Показано <span className="font-bold text-yellow-300">{events.length}</span> событий | 
               Всего в БД: <span className="font-bold text-yellow-300">1328</span>
@@ -288,10 +309,10 @@ export default function AllDataPage() {
           </div>
           <div className="flex gap-2">
             <a
-              href="/zoom-meetings"
+              href="/zoom-by-cc"
               className="px-6 py-3 bg-green-600 text-white rounded-lg hover:bg-green-700 font-bold shadow-lg"
             >
-              📹 Zoom Meetings
+              📞 Zoom by CC
             </a>
             <button 
               onClick={() => window.location.reload()} 
@@ -504,6 +525,34 @@ export default function AllDataPage() {
                 {events.length > 0 ? events.map((e, idx) => {
                   // Создаем стабильный ключ для каждой строки - КРИТИЧЕСКИ ВАЖНО для предотвращения ошибок removeChild
                   const rowKey = e.event_id ? `event-${e.event_id}` : e.lead_id ? `lead-${e.lead_id}-${idx}` : `row-${idx}`;
+                  
+                  // ДИАГНОСТИКА: Логируем первую строку для проверки маппинга
+                  if (idx === 0) {
+                    console.log('🔍 DIAGNOSTIC: First row data mapping', {
+                      'Колонка "Источник из статистики" (lead_source)': e.lead_source,
+                      'Колонка "AMO Group" (lead_responsible_user_group)': e.lead_responsible_user_group,
+                      'Колонка "Контакты ID" (contacts_id)': e.contacts_id,
+                      'Колонка "Телефоны" (contacts_phones)': e.contacts_phones,
+                      'Колонка "lead_status_active"': e.lead_status_active,
+                      'Колонка "lead_name"': e.lead_name,
+                      'Полный объект строки': e
+                    });
+                    console.log('🔍 DIAGNOSTIC: Проверка типов данных', {
+                      'lead_responsible_user_group тип': typeof e.lead_responsible_user_group,
+                      'lead_responsible_user_group значение': e.lead_responsible_user_group,
+                      'contacts_id тип': typeof e.contacts_id,
+                      'contacts_id значение': e.contacts_id,
+                      'contacts_phones тип': typeof e.contacts_phones,
+                      'contacts_phones значение': e.contacts_phones,
+                    });
+                    console.log('🔍 DIAGNOSTIC: Проверка смещения данных', {
+                      'ПРОБЛЕМА_1': 'Если lead_responsible_user_group содержит ID вместо названия группы - это ошибка backend',
+                      'ПРОБЛЕМА_2': 'Если contacts_id содержит телефон вместо ID - это ошибка backend',
+                      'lead_responsible_user_group_выглядит_как_ID': typeof e.lead_responsible_user_group === 'string' && /^\d+$/.test(e.lead_responsible_user_group),
+                      'contacts_id_выглядит_как_телефон': typeof e.contacts_id === 'string' && (e.contacts_id.includes('+') || e.contacts_id.length > 10),
+                    });
+                  }
+                  
                   return (
                   <tr key={rowKey} className={idx % 2 === 0 ? 'bg-white hover:bg-blue-50' : 'bg-gray-50 hover:bg-blue-100'}>
                     <td className="px-3 py-2 border border-gray-200 text-xs whitespace-nowrap">
@@ -578,16 +627,31 @@ export default function AllDataPage() {
                     <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_confirmed_zoom_by_cc || <span className="text-gray-500">-</span>}</td>
                     <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap"><span className="text-gray-500">-</span></td>
                     <td className="px-3 py-2 border border-gray-200 text-center text-xs whitespace-nowrap">{formatBool(e.lead_is_test)}</td>
-                    <td className="px-3 py-2 border border-gray-200 text-center text-xs whitespace-nowrap">{formatBool(e.lead_is_duplicate)}</td>
+                    {/* Пустая колонка 1 (после lead_is_test) */}
                     <td className="px-3 py-2 border border-gray-200 text-center text-xs text-gray-900 whitespace-nowrap"><span className="text-gray-500">-</span></td>
+                    {/* Пустая колонка 2 */}
                     <td className="px-3 py-2 border border-gray-200 text-center text-xs text-gray-900 whitespace-nowrap"><span className="text-gray-500">-</span></td>
+                    {/* Пустая колонка 3 */}
                     <td className="px-3 py-2 border border-gray-200 text-center text-xs text-gray-900 whitespace-nowrap"><span className="text-gray-500">-</span></td>
+                    {/* Пустая колонка 4 */}
+                    <td className="px-3 py-2 border border-gray-200 text-center text-xs text-gray-900 whitespace-nowrap"><span className="text-gray-500">-</span></td>
+                    {/* Пустая колонка 5 */}
+                    <td className="px-3 py-2 border border-gray-200 text-center text-xs text-gray-900 whitespace-nowrap"><span className="text-gray-500">-</span></td>
+                    {/* Колонка "Предыдущий этап" - event_old_status_id */}
                     <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.event_old_status_id || <span className="text-gray-500">-</span>}</td>
+                    {/* Колонка "Источник из статистики" - должна показывать row.lead_source (текст источника, например "Meta Ads") */}
                     <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_source || <span className="text-gray-500">-</span>}</td>
+                    {/* Колонка "AMO Group" - должна показывать row.lead_responsible_user_group (НАЗВАНИЕ группы, например "Admins", "Phuket-N") */}
                     <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_responsible_user_group || <span className="text-gray-500">-</span>}</td>
+                    {/* Колонка "Контакты ID" - должна показывать row.contacts_id (числовой ID контакта, например 39708843, 39731037) */}
                     <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.contacts_id || <span className="text-gray-500">-</span>}</td>
+                    {/* Колонка "Телефоны" - должна показывать row.contacts_phones (телефоны с +, например +66634077420, +393331639626) */}
                     <td className="px-3 py-2 border border-gray-200 text-xs"><ContactPhones phones={e.contacts_phones} /></td>
-                    <td className="px-3 py-2 border border-gray-200 text-center text-xs whitespace-nowrap">{formatBool(e.lead_status_active)}</td>
+                    {/* Пустая колонка для соответствия русским заголовкам (после "Телефоны" в русских заголовках есть пустая колонка) */}
+                    <td className="px-3 py-2 border border-gray-200 text-center text-xs whitespace-nowrap"><span className="text-gray-500">-</span></td>
+                    {/* Колонка "lead_status_active" - должна показывать row.lead_status_active (текст статуса, НЕ телефоны, НЕ галочки) */}
+                    <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_status_active || <span className="text-gray-500">-</span>}</td>
+                    {/* Колонка "lead_name" - должна показывать row.lead_name (название сделки) */}
                     <td className="px-3 py-2 border border-gray-200 text-xs font-semibold"><TruncatedText text={e.lead_name} maxLength={50} /></td>
                     <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_market_request || <span className="text-gray-500">-</span>}</td>
                     <td className="px-3 py-2 border border-gray-200 text-xs text-gray-900 whitespace-nowrap">{e.lead_property_type || <span className="text-gray-500">-</span>}</td>

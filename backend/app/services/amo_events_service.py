@@ -552,6 +552,8 @@ class AmoEventsService:
             
             # Get first contact ID as Integer (for contacts_id field which is Integer in DB)
             # IMPORTANT: contacts_id must be Integer ID of contact, NOT phone number
+            # КРИТИЧЕСКИ ВАЖНО: contacts_id должен быть числовым ID контакта из AmoCRM (например 40826301)
+            # НЕ должен быть телефоном (например +66634077420)
             contacts_id_value = None
             if contacts:
                 for contact in contacts:
@@ -560,16 +562,25 @@ class AmoEventsService:
                             # Ensure it's an integer ID, not a phone number
                             contact_id = contact.get('id')
                             if isinstance(contact_id, (int, str)):
+                                # КРИТИЧЕСКАЯ ПРОВЕРКА: Убеждаемся, что это ID, а не телефон
                                 contacts_id_value = int(contact_id)
                                 # Validate: contact ID should be a reasonable number (not a phone)
                                 # Phone numbers are usually 10-15 digits, contact IDs are usually 6-8 digits
+                                # AmoCRM contact IDs are typically 6-8 digits (like 40826301)
                                 if contacts_id_value > 0 and contacts_id_value < 1000000000:  # Reasonable range for contact IDs
+                                    # Дополнительная проверка: если значение выглядит как телефон (начинается с + или очень длинное), это ошибка
+                                    contact_id_str = str(contact_id)
+                                    if contact_id_str.startswith('+') or len(contact_id_str) > 10:
+                                        logger.error(f"❌ ERROR: contacts_id contains phone number '{contact_id_str}' instead of contact ID for lead {lead_id}!")
+                                        contacts_id_value = None
+                                        continue
+                                    logger.debug(f"✅ Valid contact_id found: {contacts_id_value} for lead {lead_id}")
                                     break  # Take first valid contact ID only
                                 else:
-                                    logger.warning(f"⚠️  Suspicious contact_id value: {contacts_id_value} (might be a phone number)")
+                                    logger.warning(f"⚠️  Suspicious contact_id value: {contacts_id_value} (might be a phone number) for lead {lead_id}")
                                     contacts_id_value = None
                         except (ValueError, TypeError):
-                            logger.warning(f"⚠️  Invalid contact ID: {contact.get('id')}")
+                            logger.warning(f"⚠️  Invalid contact ID: {contact.get('id')} for lead {lead_id}")
                             continue
             # Also check contact_ids from earlier extraction if no contact found
             if contacts_id_value is None and contact_ids:
@@ -579,10 +590,16 @@ class AmoEventsService:
                         contacts_id_value = int(first_id)
                         # Validate: contact ID should be a reasonable number
                         if contacts_id_value <= 0 or contacts_id_value >= 1000000000:
-                            logger.warning(f"⚠️  Suspicious contact_id value: {contacts_id_value} (might be a phone number)")
+                            logger.warning(f"⚠️  Suspicious contact_id value: {contacts_id_value} (might be a phone number) for lead {lead_id}")
                             contacts_id_value = None
+                        else:
+                            # Дополнительная проверка
+                            first_id_str = str(first_id)
+                            if first_id_str.startswith('+') or len(first_id_str) > 10:
+                                logger.error(f"❌ ERROR: contacts_id from contact_ids list contains phone number '{first_id_str}' instead of contact ID for lead {lead_id}!")
+                                contacts_id_value = None
                 except (ValueError, TypeError):
-                    logger.warning(f"⚠️  Invalid contact ID from contact_ids list: {contact_ids[0] if contact_ids else None}")
+                    logger.warning(f"⚠️  Invalid contact ID from contact_ids list: {contact_ids[0] if contact_ids else None} for lead {lead_id}")
                     contacts_id_value = None
             
             # Get notes for additional data - safely handle None
@@ -769,7 +786,9 @@ class AmoEventsService:
                 
                 # LEAD BASIC INFO
                 'lead_name': lead.get('name'),
-                'lead_status_active': not lead.get('is_deleted', False),
+                # ВАЖНО: lead_status_active должен быть ТЕКСТОМ статуса (название статуса), а НЕ булевым значением
+                # Это соответствует макросу AmoCRM: {{lead.status.name}} или аналогичному
+                'lead_status_active': self.statuses_cache.get(lead.get('status_id'), {}).get('name') if lead.get('status_id') else None,
                 'lead_responsible_user_id': lead.get('responsible_user_id'),
                 'lead_pipeline_id': lead.get('pipeline_id'),
                 'lead_status_id': lead.get('status_id'),
@@ -889,6 +908,35 @@ class AmoEventsService:
                     'custom_fields_count': len(lead.get('custom_fields_values', [])) if lead.get('custom_fields_values') else 0,
                 },
             }
+            
+            # ДИАГНОСТИКА: Логируем сырые данные из БД/CRM и итоговый объект для проверки маппинга
+            # Логируем для первых 2 сделок (чтобы проверить маппинг, но не засорять лог)
+            if not hasattr(self, '_diagnostic_counter'):
+                self._diagnostic_counter = 0
+            
+            if self._diagnostic_counter < 2:
+                logger.info(f"🔍 DIAGNOSTIC [{self._diagnostic_counter + 1}]: RAW DB/CRM DATA", {
+                    "lead_id": lead_id,
+                    "db_lead_source": self.get_custom_field_value(lead, 'lead_source'),
+                    "db_group_name": lead_responsible_user_group_name,
+                    "db_group_id": group_id_found,
+                    "db_contacts_id": contacts_id_value,
+                    "db_contacts_phones": all_phones or contact_phone,
+                    "db_lead_status_active": self.statuses_cache.get(lead.get('status_id'), {}).get('name') if lead.get('status_id') else None,
+                    "db_lead_status_id": lead.get('status_id'),
+                    "db_lead_name": lead.get('name'),
+                })
+                logger.info(f"🔍 DIAGNOSTIC [{self._diagnostic_counter + 1}]: API ROW (итоговый объект для фронтенда)", {
+                    "lead_id": event_dto.get('lead_id'),
+                    "lead_source": event_dto.get('lead_source'),
+                    "lead_responsible_user_group": event_dto.get('lead_responsible_user_group'),
+                    "contacts_id": event_dto.get('contacts_id'),
+                    "contacts_phones": event_dto.get('contacts_phones'),
+                    "lead_status_active": event_dto.get('lead_status_active'),
+                    "lead_name": event_dto.get('lead_name'),
+                })
+                logger.info(f"✅ DIAGNOSTIC [{self._diagnostic_counter + 1}]: Проверка маппинга: lead_id={lead_id}, lead_source='{event_dto.get('lead_source')}', group_name='{event_dto.get('lead_responsible_user_group')}', contacts_id={event_dto.get('contacts_id')}, phones={event_dto.get('contacts_phones')}, lead_status_active='{event_dto.get('lead_status_active')}', lead_name='{event_dto.get('lead_name')}'")
+                self._diagnostic_counter += 1
             
             return event_dto
             

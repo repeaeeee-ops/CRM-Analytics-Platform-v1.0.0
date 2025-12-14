@@ -27,6 +27,8 @@ async def get_zoom_meetings(
     """
     Get Zoom meetings report
     
+    ⚠️ DEPRECATED: This endpoint is deprecated. Use /zoom-by-cc instead.
+    
     Returns deals with confirmed_zoom_by_cc = 'true' that have meeting_is_scheduled = 1
     with agents from specified groups.
     
@@ -42,6 +44,8 @@ async def get_zoom_meetings(
     - offset: Applied offset
     - has_more: Whether there are more records
     """
+    from loguru import logger
+    logger.warning("⚠️ Deprecated endpoint /zoom-meetings called; use /zoom-by-cc instead")
     return service.get_zoom_meetings(limit=limit, offset=offset, month=month)
 
 
@@ -52,8 +56,12 @@ async def get_zoom_meetings_stats(
     """
     Get statistics for Zoom meetings
     
+    ⚠️ DEPRECATED: This endpoint is deprecated. Use /zoom-by-cc/stats instead.
+    
     Returns aggregated statistics about Zoom meetings
     """
+    from loguru import logger
+    logger.warning("⚠️ Deprecated endpoint /zoom-meetings/stats called; use /zoom-by-cc/stats instead")
     # Get all meetings for stats
     all_meetings = service.get_zoom_meetings(limit=10000, offset=0)
     

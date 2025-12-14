@@ -192,8 +192,15 @@ class AmoEvent(Base):
         return f"<AmoEvent(id={self.id}, event_id='{self.event_id}', lead_id={self.lead_id}, type='{self.event_type}')>"
 
     def to_dict(self):
-        """Convert model to dictionary for JSON serialization"""
-        result = {}
+        """
+        Convert model to dictionary for JSON serialization.
+        Returns OrderedDict to preserve field order (important for frontend).
+        """
+        from collections import OrderedDict
+        
+        # Используем OrderedDict для сохранения порядка полей
+        # Порядок определяется порядком колонок в модели
+        result = OrderedDict()
         for column in self.__table__.columns:
             value = getattr(self, column.name)
             

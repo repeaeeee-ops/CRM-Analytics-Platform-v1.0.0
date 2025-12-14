@@ -14,6 +14,7 @@ from app.routers.health import router as health_router
 from app.routers.amo_events import router as amo_events_router
 from app.routers.analytics import router as analytics_router
 from app.routers.zoom_meetings import router as zoom_meetings_router
+from app.routers.zoom_by_cc import router as zoom_by_cc_router
 
 # Load environment variables
 load_dotenv()
@@ -43,6 +44,7 @@ app.include_router(health_router)
 app.include_router(amo_events_router)
 app.include_router(analytics_router)
 app.include_router(zoom_meetings_router)
+app.include_router(zoom_by_cc_router)
 
 
 @app.on_event("startup")
@@ -89,7 +91,8 @@ async def api_info():
             "health": "/health",
             "amo_events": "/amo-events",
             "analytics": "/analytics",
-            "zoom_meetings": "/zoom-meetings"
+            "zoom_meetings": "/zoom-meetings",
+            "zoom_by_cc": "/zoom-by-cc"
         },
         "documentation": "/api/docs"
     }

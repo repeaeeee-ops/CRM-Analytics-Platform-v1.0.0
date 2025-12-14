@@ -5,12 +5,15 @@ Converted from TypeScript NestJS controller
 from datetime import datetime, timedelta
 from typing import Optional
 from fastapi import APIRouter, Depends, Query
+from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
+from loguru import logger
 
 from app.database import get_db
 from app.services.amo_auth_service import AmoAuthService
 from app.services.amo_service import AmoService
 from app.services.amo_events_service import AmoEventsService
+from app.services.data_normalizer import DataNormalizer
 
 router = APIRouter(prefix="/amo-events", tags=["amo-events"])
 
@@ -304,14 +307,42 @@ async def get_events_live(
         # Limit to exactly 200 (in case we got more)
         events = events[:200]
         
-        return {
-            "events": events,
-            "total": len(events),
+        # Нормализуем данные для frontend (гарантируем правильный маппинг полей)
+        normalized_events = DataNormalizer.normalize_events_list(events)
+        
+        # Проверяем порядок ключей в первой строке для отладки
+        if normalized_events and len(normalized_events) > 0:
+            first_row_keys = list(normalized_events[0].keys())
+            # Находим позиции критически важных полей
+            try:
+                lead_source_idx = first_row_keys.index('lead_source')
+                group_idx = first_row_keys.index('lead_responsible_user_group')
+                contacts_id_idx = first_row_keys.index('contacts_id')
+                contacts_phones_idx = first_row_keys.index('contacts_phones')
+                logger.info(f"🔍 JSON key order check (live): lead_source={lead_source_idx}, group={group_idx}, contacts_id={contacts_id_idx}, contacts_phones={contacts_phones_idx}")
+                logger.info(f"🔍 First 10 keys in JSON (live): {first_row_keys[:10]}")
+            except ValueError as e:
+                logger.warning(f"⚠️  Key not found in normalized data (live): {e}")
+        
+        # Создаем ответ с заголовками для отключения кэширования
+        response_data = {
+            "events": normalized_events,
+            "total": len(normalized_events),
             "limit": 200,
             "offset": 0,
             "has_more": False,
             "source": "amo_live"
         }
+        
+        # Возвращаем JSONResponse с заголовками для предотвращения кэширования
+        # FastAPI сохраняет порядок OrderedDict при сериализации JSON (Python 3.7+)
+        # Это критически важно для правильного отображения колонок на фронтенде
+        response = JSONResponse(content=response_data)
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        response.headers["Pragma"] = "no-cache"
+        response.headers["Expires"] = "0"
+        
+        return response
         
     except Exception as e:
         logger.error(f"❌ Error in get_events_live: {e}")
@@ -382,12 +413,41 @@ async def get_events(
     # This ensures we get exactly the LAST 200 deals by date
     events = query.limit(200).offset(offset).all()
     
-    return {
-        "events": [event.to_dict() for event in events],
+    # Нормализуем данные для frontend (гарантируем правильный маппинг полей)
+    raw_events = [event.to_dict() for event in events]
+    normalized_events = DataNormalizer.normalize_events_list(raw_events)
+    
+    # Проверяем порядок ключей в первой строке для отладки
+    if normalized_events and len(normalized_events) > 0:
+        first_row_keys = list(normalized_events[0].keys())
+        # Находим позиции критически важных полей
+        try:
+            lead_source_idx = first_row_keys.index('lead_source')
+            group_idx = first_row_keys.index('lead_responsible_user_group')
+            contacts_id_idx = first_row_keys.index('contacts_id')
+            contacts_phones_idx = first_row_keys.index('contacts_phones')
+            logger.info(f"🔍 JSON key order check: lead_source={lead_source_idx}, group={group_idx}, contacts_id={contacts_id_idx}, contacts_phones={contacts_phones_idx}")
+            logger.info(f"🔍 First 10 keys in JSON: {first_row_keys[:10]}")
+        except ValueError as e:
+            logger.warning(f"⚠️  Key not found in normalized data: {e}")
+    
+    # Создаем ответ с заголовками для отключения кэширования
+    response_data = {
+        "events": normalized_events,
         "total": total,
         "limit": limit,
         "offset": offset,
         "has_more": (offset + limit) < total,
         "source": "database"
     }
+    
+    # Возвращаем JSONResponse с заголовками для предотвращения кэширования
+    # FastAPI сохраняет порядок OrderedDict при сериализации JSON (Python 3.7+)
+    # Это критически важно для правильного отображения колонок на фронтенде
+    response = JSONResponse(content=response_data)
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    response.headers["Pragma"] = "no-cache"
+    response.headers["Expires"] = "0"
+    
+    return response
 
