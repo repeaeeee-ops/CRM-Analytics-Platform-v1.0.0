@@ -303,21 +303,21 @@ class AmoService:
         response = await self._make_request("GET", f"users/{user_id}", params={"with": "group"})
         return response
 
-    async def get_last_200_leads(self) -> List[Dict]:
+    async def get_last_1200_leads(self) -> List[Dict]:
         """
-        Get the last 200 most recent leads from AmoCRM, sorted by updated_at DESC.
+        Get the last 1200 most recent leads from AmoCRM, sorted by updated_at DESC.
         This is used for the live dashboard to show the most recent deals directly from AmoCRM.
         
         Strategy:
-        1. Fetch leads from 2025-11-01 to TODAY (current moment)
-        2. Use pagination to get enough leads
+        1. Fetch leads from last 180 days to TODAY (current moment)
+        2. Use pagination to get enough leads (up to 1200)
         3. Sort all leads by updated_at DESC
-        4. Return top 200 most recent (up to today)
+        4. Return top 1200 most recent (up to today)
         """
         from datetime import datetime, timedelta
         
         # Get leads from the last 180 days up to TODAY (current moment)
-        # This ensures we get the most recent deals including today and covers December
+        # This ensures we get the most recent deals including today
         end_date = datetime.now()  # Current moment (today, right now)
         start_date = end_date - timedelta(days=180)  # 180 days ago (6 months)
         
@@ -326,11 +326,11 @@ class AmoService:
         
         all_leads = []
         page = 1
-        max_pages = 10  # Safety limit: max 10 pages = 2500 leads
+        max_pages = 10  # Safety limit: max 10 pages = 2500 leads (enough for 1200)
         
-        logger.info(f"📥 Fetching last 200 leads from AmoCRM (from 2025-11-01 to TODAY: {start_date.date()} to {end_date.strftime('%Y-%m-%d %H:%M:%S')})")
+        logger.info(f"📥 Fetching last 1200 leads from AmoCRM (from {start_date.date()} to {end_date.strftime('%Y-%m-%d %H:%M:%S')})")
         
-        while page <= max_pages and len(all_leads) < 500:  # Stop if we have enough leads
+        while page <= max_pages and len(all_leads) < 1500:  # Stop if we have enough leads (1500 to ensure we get 1200 after sorting)
             # Use filter by updated_at to get only recent leads
             params = {
                 "limit": 250,  # AmoCRM max limit per request
@@ -343,7 +343,7 @@ class AmoService:
             response = await self._make_request("GET", "leads", params=params)
             
             if not response or not isinstance(response, dict):
-                logger.warning(f"⚠️  Invalid response for get_last_200_leads (page {page})")
+                logger.warning(f"⚠️  Invalid response for get_last_1200_leads (page {page})")
                 break
             
             if "_embedded" in response and "leads" in response["_embedded"]:
@@ -381,8 +381,8 @@ class AmoService:
             reverse=True
         )
         
-        # Limit to exactly 200 most recent
-        result = leads_sorted[:200]
+        # Limit to exactly 1200 most recent
+        result = leads_sorted[:1200]
         
         if result:
             # Log sample timestamps for debugging
@@ -392,7 +392,7 @@ class AmoService:
                 first_date = datetime.fromtimestamp(first_updated).strftime('%Y-%m-%d %H:%M:%S')
                 last_date = datetime.fromtimestamp(last_updated).strftime('%Y-%m-%d %H:%M:%S')
                 now_str = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-                logger.info(f"📊 Top 200 leads: {first_date} (newest, up to {now_str}) to {last_date} (oldest)")
+                logger.info(f"📊 Top 1200 leads: {first_date} (newest, up to {now_str}) to {last_date} (oldest)")
         
         return result
 

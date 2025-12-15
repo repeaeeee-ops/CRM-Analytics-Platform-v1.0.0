@@ -141,7 +141,7 @@ export default function AllDataPage() {
           const controller = new AbortController();
           const timeoutId = setTimeout(() => controller.abort(), 8000);
           
-          const dbResponse = await fetch(`http://localhost:8000/amo-events?limit=200&_t=${timestamp}`, {
+          const dbResponse = await fetch(`http://localhost:8000/amo-events?limit=1200&_t=${timestamp}`, {
             cache: 'no-cache',
             signal: controller.signal,
             headers: {
@@ -154,10 +154,18 @@ export default function AllDataPage() {
           
           if (dbResponse.ok) {
             const dbData = await dbResponse.json();
+            console.log('🔍 Database response:', {
+              eventsCount: dbData.events?.length || 0,
+              total: dbData.total || 0,
+              hasEvents: !!dbData.events,
+              eventsType: Array.isArray(dbData.events) ? 'array' : typeof dbData.events
+            });
             if (dbData.events && dbData.events.length > 0) {
               data = dbData;
               source = 'database';
               console.log('✅ Data loaded from database:', dbData.events.length);
+            } else if (dbData.total > 0 && (!dbData.events || dbData.events.length === 0)) {
+              console.error('❌ Database returned total > 0 but events array is empty!', dbData);
             }
           }
         } catch (dbErr: any) {
@@ -236,6 +244,14 @@ export default function AllDataPage() {
           });
         } else {
           console.warn('⚠️  No data received from any source');
+          // Проверяем, может быть данные есть, но events пустой массив
+          if (data && data.total > 0 && (!data.events || data.events.length === 0)) {
+            console.error('❌ API returned total > 0 but events array is empty!', {
+              total: data.total,
+              eventsLength: data.events?.length || 0,
+              source: source
+            });
+          }
           setEvents([]);
           // Показываем предупреждение только если это не первая загрузка
           if (events.length === 0) {
@@ -308,6 +324,13 @@ export default function AllDataPage() {
             </p>
           </div>
           <div className="flex gap-2">
+            <a
+              href="/agents"
+              className="px-6 py-3 bg-gradient-to-r from-purple-600 to-indigo-600 text-white rounded-lg hover:from-purple-700 hover:to-indigo-700 font-bold shadow-lg transition-all transform hover:scale-105"
+              title="Рейтинг агентов"
+            >
+              ⭐ IBG Agents
+            </a>
             <a
               href="/zoom-by-cc"
               className="px-6 py-3 bg-green-600 text-white rounded-lg hover:bg-green-700 font-bold shadow-lg"

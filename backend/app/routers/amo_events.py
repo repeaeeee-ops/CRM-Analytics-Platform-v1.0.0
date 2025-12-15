@@ -202,7 +202,7 @@ async def get_events_live(
     service: AmoEventsService = Depends(get_amo_events_service)
 ):
     """
-    Get the last 200 most recent deals DIRECTLY from AmoCRM API (live data).
+    Get the last 1200 most recent deals DIRECTLY from AmoCRM API (live data).
     This endpoint is used ONLY for the main dashboard table.
     Returns data in the same format as the regular /amo-events endpoint (92 fields).
     
@@ -213,7 +213,7 @@ async def get_events_live(
     import asyncio
     
     try:
-        logger.info("🔄 Fetching last 200 leads directly from AmoCRM...")
+        logger.info("🔄 Fetching last 1200 leads directly from AmoCRM...")
         
         # Add timeout for the entire operation (25 seconds)
         try:
@@ -228,7 +228,7 @@ async def get_events_live(
             return {
                 "events": [],
                 "total": 0,
-                "limit": 200,
+                "limit": 1200,
                 "offset": 0,
                 "has_more": False,
                 "source": "amo_live",
@@ -238,7 +238,7 @@ async def get_events_live(
         # Get last 200 leads from AmoCRM API with timeout
         try:
             leads = await asyncio.wait_for(
-                service.amo_service.get_last_200_leads(),
+                service.amo_service.get_last_1200_leads(),
                 timeout=15.0  # 15 seconds timeout for fetching leads
             )
         except asyncio.TimeoutError:
@@ -246,7 +246,7 @@ async def get_events_live(
             return {
                 "events": [],
                 "total": 0,
-                "limit": 200,
+                "limit": 1200,
                 "offset": 0,
                 "has_more": False,
                 "source": "amo_live",
@@ -258,7 +258,7 @@ async def get_events_live(
             return {
                 "events": [],
                 "total": 0,
-                "limit": 200,
+                "limit": 1200,
                 "offset": 0,
                 "has_more": False,
                 "source": "amo_live"
@@ -304,8 +304,8 @@ async def get_events_live(
             reverse=True
         )
         
-        # Limit to exactly 200 (in case we got more)
-        events = events[:200]
+        # Limit to exactly 1200 (in case we got more)
+        events = events[:1200]
         
         # Нормализуем данные для frontend (гарантируем правильный маппинг полей)
         normalized_events = DataNormalizer.normalize_events_list(events)
@@ -364,15 +364,15 @@ async def get_events(
     start_date: Optional[str] = Query(default=None),
     end_date: Optional[str] = Query(default=None),
     event_type: Optional[str] = Query(default=None),
-    limit: int = Query(default=200, le=200),  # Default 200, max 200 for performance
+    limit: int = Query(default=1200, le=1200),  # Default 1200, max 1200 for performance
     offset: int = Query(default=0),
     lead_id: Optional[int] = Query(default=None),
     db: Session = Depends(get_db)
 ):
     """
-    Get events from DATABASE - ALWAYS returns the LAST 200 most recent deals by date.
+    Get events from DATABASE - ALWAYS returns the LAST 1200 most recent deals by date.
     Sorted by lead_updated_at (most recent update) DESC, then event_created_at, then date_created.
-    Filters are applied, but result is always limited to 200 most recent deals.
+    Filters are applied, but result is always limited to 1200 most recent deals.
     
     IMPORTANT: This endpoint uses the DATABASE as the source.
     For live data from AmoCRM, use /amo-events/live instead.
@@ -409,9 +409,9 @@ async def get_events(
     # Get total count before limiting
     total = query.count()
     
-    # ALWAYS limit to 200 most recent deals (after sorting)
-    # This ensures we get exactly the LAST 200 deals by date
-    events = query.limit(200).offset(offset).all()
+    # ALWAYS limit to 1200 most recent deals (after sorting)
+    # This ensures we get exactly the LAST 1200 deals by date
+    events = query.limit(1200).offset(offset).all()
     
     # Нормализуем данные для frontend (гарантируем правильный маппинг полей)
     raw_events = [event.to_dict() for event in events]
