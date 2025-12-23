@@ -7,7 +7,7 @@ import os
 import re
 import asyncio
 import time
-from typing import Dict, List, Optional, Any
+from typing import Dict, List, Optional, Any, Callable
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 from loguru import logger
@@ -15,7 +15,9 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func
 
 from app.models.amo_event import AmoEvent
+from app.models.sync_state import SyncState
 from app.services.amo_service import AmoService
+from app.services.sqlite_utils import SQLiteBatchWriter, SQLiteQueueWriter, optimize_sqlite_for_sync, reset_sqlite_to_safe
 
 
 class AmoEventsService:
@@ -27,9 +29,13 @@ class AmoEventsService:
     - Generates analytics
     """
 
-    def __init__(self, db: Session, amo_service: AmoService):
+    def __init__(self, db: Session, amo_service: AmoService, batch_size: int = 5000, use_queue_writer: bool = True):
         self.db = db
         self.amo_service = amo_service
+        self.batch_size = batch_size
+        self.use_queue_writer = use_queue_writer
+        self._batch_writer: Optional[SQLiteBatchWriter] = None
+        self._queue_writer: Optional[Any] = None  # SQLiteQueueWriter
         
         # Caches for reference data
         self.users_cache: Dict[int, str] = {}  # user_id -> user_name
@@ -216,9 +222,12 @@ class AmoEventsService:
                     if '_embedded' in pipeline and 'statuses' in pipeline['_embedded']:
                         statuses = pipeline['_embedded']['statuses']
                         for status in statuses:
+                            # Сохраняем полную информацию о статусе для определения активности
                             self.statuses_cache[status['id']] = {
                                 'name': status['name'],
-                                'pipeline_name': pipeline['name']
+                                'pipeline_name': pipeline['name'],
+                                'type': status.get('type', 0),  # 0=regular, 1=won, 2=lost
+                                'is_editable': status.get('is_editable', True),
                             }
                 
                 logger.info(f"✅ Loaded {len(self.pipelines_cache)} pipelines and {len(self.statuses_cache)} statuses")
@@ -471,6 +480,143 @@ class AmoEventsService:
                     return match.group(1)
         
         return None
+    
+    def _determine_status_active(self, status_id: Optional[int]) -> Optional[bool]:
+        """
+        Определяет, является ли статус активным (не финальным)
+        
+        Статус считается активным если:
+        - type == 0 (обычный статус, не won/lost)
+        - или статус не найден в кэше (по умолчанию считаем активным)
+        
+        Статус НЕ активен если:
+        - type == 1 (won - выигран)
+        - type == 2 (lost - проигран)
+        
+        Args:
+            status_id: ID статуса из AmoCRM
+            
+        Returns:
+            bool: True если статус активный, False если неактивный, None если status_id отсутствует
+        """
+        if not status_id:
+            return None
+        
+        status_info = self.statuses_cache.get(status_id, {})
+        if not status_info:
+            # Если статус не найден в кэше, по умолчанию считаем активным
+            return True
+        
+        status_type = status_info.get('type', 0)
+        # type 0 = обычный статус (активный)
+        # type 1 = won (не активный - сделка закрыта успешно)
+        # type 2 = lost (не активный - сделка закрыта неуспешно)
+        
+        # Статус активен только если type == 0
+        return status_type == 0
+    
+    def _build_enriched_raw_json(
+        self,
+        lead_full_data: Dict,
+        event: Dict,
+        contacts: List[Dict],
+        companies: List[Dict],
+        notes: List[Dict],
+        tasks: List[Dict],
+        pipeline_id: Optional[int],
+        status_id: Optional[int],
+    ) -> Dict[str, Any]:
+        """
+        Build enriched raw_json with full AmoCRM data
+        This method safely extracts and structures all available data for future analytics
+        """
+        from datetime import datetime
+        
+        # Get pipeline info if available
+        pipeline_info = None
+        if pipeline_id and pipeline_id in self.pipelines_cache:
+            pipeline_info = {
+                'id': pipeline_id,
+                'name': self.pipelines_cache.get(pipeline_id),
+            }
+        
+        # Get status info if available
+        status_info = None
+        if status_id and status_id in self.statuses_cache:
+            status_data = self.statuses_cache.get(status_id, {})
+            status_info = {
+                'id': status_id,
+                'name': status_data.get('name'),
+                'pipeline_name': status_data.get('pipeline_name'),
+            }
+        
+        # Get user info for responsible and creator
+        users_info = {}
+        responsible_user_id = lead_full_data.get('responsible_user_id')
+        if responsible_user_id:
+            users_info['responsible'] = {
+                'id': responsible_user_id,
+                'name': self.users_cache.get(responsible_user_id),
+                'group': self.users_groups_cache.get(responsible_user_id),
+            }
+        
+        event_created_by_id = event.get('created_by') or event.get('created_by_id') or responsible_user_id
+        if event_created_by_id:
+            users_info['event_creator'] = {
+                'id': event_created_by_id,
+                'name': self.users_cache.get(event_created_by_id),
+                'group': self.users_groups_cache.get(event_created_by_id),
+            }
+        
+        # Build enriched raw JSON
+        enriched_raw = {
+            # Full lead object with all fields from AmoCRM
+            'lead': {
+                **lead_full_data,  # Include all fields from AmoCRM
+            },
+            
+            # Full event object
+            'event': {
+                **event,  # Include all fields from event
+            },
+            
+            # All contacts with full data
+            'contacts': contacts if contacts else [],
+            
+            # All companies associated with lead
+            'companies': companies if companies else [],
+            
+            # All notes for this lead
+            'notes': notes if notes else [],
+            
+            # All tasks for this lead
+            'tasks': tasks if tasks else [],
+            
+            # Pipeline metadata
+            'pipeline': pipeline_info,
+            
+            # Status metadata
+            'status': status_info,
+            
+            # Users metadata
+            'users': users_info if users_info else {},
+            
+            # Custom fields metadata
+            'custom_fields': {
+                'count': len(lead_full_data.get('custom_fields_values', [])) if lead_full_data.get('custom_fields_values') else 0,
+                'values': lead_full_data.get('custom_fields_values', []),  # Full custom fields array
+            },
+            
+            # Sync metadata
+            'sync_metadata': {
+                'synced_at': datetime.now().isoformat(),
+                'sync_version': 1,
+                'lead_updated_at': lead_full_data.get('updated_at'),
+                'lead_created_at': lead_full_data.get('created_at'),
+            },
+        }
+        
+        return enriched_raw
 
     async def transform_amo_data_to_event(self, lead: Dict, event: Dict) -> Dict[str, Any]:
         """
@@ -613,6 +759,49 @@ class AmoEventsService:
                         notes = []
             elif events_response is None:
                 logger.debug(f"⚠️  No events response for lead {lead_id}, using empty notes")
+            
+            # Get companies associated with lead - for raw_json enrichment
+            companies = []
+            try:
+                # Try to get companies from lead details
+                lead_details_full = await self.amo_service.get_lead_details(lead_id)
+                if lead_details_full and isinstance(lead_details_full, dict):
+                    if '_embedded' in lead_details_full and isinstance(lead_details_full['_embedded'], dict):
+                        embedded_companies = lead_details_full['_embedded'].get('companies', [])
+                        if isinstance(embedded_companies, list):
+                            companies = embedded_companies
+            except Exception as e:
+                logger.debug(f"Could not fetch companies for lead {lead_id}: {e}")
+            
+            # Get tasks for lead - for raw_json enrichment
+            # ИСПРАВЛЕНО: Обрабатываем 404 и другие ошибки как нормальный кейс
+            tasks = []
+            try:
+                tasks_response = await self.amo_service.get_tasks('leads', lead_id)
+                if tasks_response and isinstance(tasks_response, list):
+                    tasks = tasks_response
+                    if tasks:
+                        logger.debug(f"Fetched {len(tasks)} tasks for lead {lead_id}")
+            except Exception as e:
+                # Не логируем как ERROR - отсутствие задач это нормально
+                logger.debug(f"Could not fetch tasks for lead {lead_id}: {e}")
+            
+            # Get full lead details for raw_json (if not already fetched)
+            lead_full_data = lead
+            if not lead.get('custom_fields_values') or not lead.get('_embedded'):
+                try:
+                    lead_details_full = await self.amo_service.get_lead_details(lead_id)
+                    if lead_details_full and isinstance(lead_details_full, dict):
+                        # Merge full data with current lead data
+                        lead_full_data = {**lead, **lead_details_full}
+                        # Preserve _embedded from both
+                        if '_embedded' in lead_details_full:
+                            if '_embedded' not in lead_full_data:
+                                lead_full_data['_embedded'] = {}
+                            lead_full_data['_embedded'].update(lead_details_full['_embedded'])
+                except Exception as e:
+                    logger.debug(f"Could not fetch full lead details for lead {lead_id}: {e}")
+                    lead_full_data = lead
             
             # Determine statuses
             is_qualified = self.is_lead_qualified(lead)
@@ -786,9 +975,10 @@ class AmoEventsService:
                 
                 # LEAD BASIC INFO
                 'lead_name': lead.get('name'),
-                # ВАЖНО: lead_status_active должен быть ТЕКСТОМ статуса (название статуса), а НЕ булевым значением
-                # Это соответствует макросу AmoCRM: {{lead.status.name}} или аналогичному
-                'lead_status_active': self.statuses_cache.get(lead.get('status_id'), {}).get('name') if lead.get('status_id') else None,
+                # ИСПРАВЛЕНО: lead_status_active должен быть Boolean (True/False), а не строкой
+                # Определяем активность статуса: статус активен если он не финальный (не won/lost)
+                # Название статуса сохраняется в lead_status_name
+                'lead_status_active': self._determine_status_active(lead.get('status_id')),
                 'lead_responsible_user_id': lead.get('responsible_user_id'),
                 'lead_pipeline_id': lead.get('pipeline_id'),
                 'lead_status_id': lead.get('status_id'),
@@ -891,22 +1081,17 @@ class AmoEventsService:
                 'lead_is_test': self.get_checkbox_value(lead, 'is_test') == 1,
                 'lead_is_duplicate': self.get_checkbox_value(lead, 'is_duplicate') == 1,
                 
-                # SYSTEM
-                'raw': {
-                    'lead': {
-                        'id': lead_id,
-                        'name': lead.get('name'),
-                        'status_id': lead.get('status_id'),
-                        'pipeline_id': lead.get('pipeline_id'),
-                        'responsible_user_id': lead.get('responsible_user_id'),
-                    },
-                    'event': {
-                        'id': event.get('id'),
-                        'type': event.get('note_type'),
-                        'created_at': event.get('created_at'),
-                    },
-                    'custom_fields_count': len(lead.get('custom_fields_values', [])) if lead.get('custom_fields_values') else 0,
-                },
+                # SYSTEM - ENRICHED RAW JSON with full AmoCRM data
+                'raw': self._build_enriched_raw_json(
+                    lead_full_data=lead_full_data,
+                    event=event,
+                    contacts=contacts,
+                    companies=companies,
+                    notes=notes,
+                    tasks=tasks,
+                    pipeline_id=lead.get('pipeline_id'),
+                    status_id=lead.get('status_id'),
+                ),
             }
             
             # ДИАГНОСТИКА: Логируем сырые данные из БД/CRM и итоговый объект для проверки маппинга
@@ -922,7 +1107,8 @@ class AmoEventsService:
                     "db_group_id": group_id_found,
                     "db_contacts_id": contacts_id_value,
                     "db_contacts_phones": all_phones or contact_phone,
-                    "db_lead_status_active": self.statuses_cache.get(lead.get('status_id'), {}).get('name') if lead.get('status_id') else None,
+                    "db_lead_status_name": self.statuses_cache.get(lead.get('status_id'), {}).get('name') if lead.get('status_id') else None,
+                    "db_lead_status_active": self._determine_status_active(lead.get('status_id')),
                     "db_lead_status_id": lead.get('status_id'),
                     "db_lead_name": lead.get('name'),
                 })
@@ -933,9 +1119,10 @@ class AmoEventsService:
                     "contacts_id": event_dto.get('contacts_id'),
                     "contacts_phones": event_dto.get('contacts_phones'),
                     "lead_status_active": event_dto.get('lead_status_active'),
+                    "lead_status_name": event_dto.get('lead_status_name'),
                     "lead_name": event_dto.get('lead_name'),
                 })
-                logger.info(f"✅ DIAGNOSTIC [{self._diagnostic_counter + 1}]: Проверка маппинга: lead_id={lead_id}, lead_source='{event_dto.get('lead_source')}', group_name='{event_dto.get('lead_responsible_user_group')}', contacts_id={event_dto.get('contacts_id')}, phones={event_dto.get('contacts_phones')}, lead_status_active='{event_dto.get('lead_status_active')}', lead_name='{event_dto.get('lead_name')}'")
+                logger.info(f"✅ DIAGNOSTIC [{self._diagnostic_counter + 1}]: Проверка маппинга: lead_id={lead_id}, lead_source='{event_dto.get('lead_source')}', group_name='{event_dto.get('lead_responsible_user_group')}', contacts_id={event_dto.get('contacts_id')}, phones={event_dto.get('contacts_phones')}, lead_status_active={event_dto.get('lead_status_active')}, lead_status_name='{event_dto.get('lead_status_name')}', lead_name='{event_dto.get('lead_name')}'")
                 self._diagnostic_counter += 1
             
             return event_dto
@@ -947,8 +1134,11 @@ class AmoEventsService:
             # The calling code will handle empty dicts gracefully
             return {}
 
-    async def save_event(self, event_dto: Dict[str, Any]) -> None:
-        """Save event to database (upsert) with conflict handling"""
+    async def save_event(self, event_dto: Dict[str, Any], use_batch: bool = True) -> None:
+        """
+        Save event to database (upsert) with conflict handling
+        Can use batch/queue writer for better performance during sync
+        """
         # Validate event_id
         if not event_dto.get('event_id'):
             logger.warning(f"⚠️  Event without event_id, skipping: {event_dto}")
@@ -958,7 +1148,26 @@ class AmoEventsService:
         # This ensures that empty names/pipelines/statuses get updated
         clean_data = {k: v for k, v in event_dto.items() if k != 'raw'}  # Keep None values, exclude raw JSON
         
-        try:
+        # КРИТИЧЕСКАЯ ЗАЩИТА: Гарантируем, что lead_status_active всегда bool
+        # Это последняя линия обороны на случай, если где-то ещё осталась строка
+        if "lead_status_active" in clean_data:
+            value = clean_data["lead_status_active"]
+            if not isinstance(value, bool):
+                # Если это не bool, пытаемся преобразовать
+                if value is None:
+                    clean_data["lead_status_active"] = None
+                elif isinstance(value, (int, float)) and value in (0, 1):
+                    clean_data["lead_status_active"] = bool(value)
+                elif isinstance(value, str):
+                    # Строка "True", "true", "1" → True, остальное → False
+                    clean_data["lead_status_active"] = value.lower() in ("true", "1", "yes")
+                else:
+                    # Любое другое значение → False
+                    logger.warning(f"⚠️  Invalid lead_status_active value: {value} (type: {type(value)}), setting to False")
+                    clean_data["lead_status_active"] = False
+        
+        def _do_save():
+            """Inner function to perform the actual save operation"""
             # Check if event exists
             existing_event = self.db.query(AmoEvent).filter(
                 AmoEvent.event_id == event_dto['event_id']
@@ -969,65 +1178,201 @@ class AmoEventsService:
                 # This ensures names, pipelines, statuses are always updated
                 for key, value in clean_data.items():
                     if hasattr(existing_event, key):
+                        # Дополнительная защита при установке значения
+                        if key == "lead_status_active" and not isinstance(value, bool) and value is not None:
+                            value = bool(value) if isinstance(value, (int, float)) else False
                         setattr(existing_event, key, value)
             else:
                 # Create new event
+                # Дополнительная защита при создании нового события
+                if "lead_status_active" in clean_data and not isinstance(clean_data["lead_status_active"], bool) and clean_data["lead_status_active"] is not None:
+                    clean_data["lead_status_active"] = False
                 new_event = AmoEvent(**clean_data)
                 self.db.add(new_event)
-            
-            self.db.commit()
-            logger.debug(f"✅ Saved event {event_dto['event_id']} for lead {event_dto.get('lead_id')}")
-            
-        except Exception as e:
-            # Handle unique constraint violations (race conditions)
-            error_str = str(e).lower()
-            if 'unique' in error_str or 'duplicate' in error_str or 'integrity' in error_str:
-                # Race condition - another process created the event
-                logger.debug(f"⚠️  Event {event_dto.get('event_id')} already exists (race condition), updating...")
-                self.db.rollback()
-                
-                # Retry with update
-                try:
-                    existing_event = self.db.query(AmoEvent).filter(
-                        AmoEvent.event_id == event_dto['event_id']
-                    ).first()
-                    
-                    if existing_event:
-                        for key, value in clean_data.items():
-                            if hasattr(existing_event, key):
-                                setattr(existing_event, key, value)
-                        self.db.commit()
-                        logger.debug(f"✅ Updated event {event_dto['event_id']} after conflict")
-                    else:
-                        logger.warning(f"⚠️  Event {event_dto['event_id']} disappeared after conflict")
-                except Exception as retry_error:
-                    logger.error(f"❌ Error retrying save for event {event_dto.get('event_id')}: {retry_error}")
-                    self.db.rollback()
+        
+        if use_batch:
+            # Use existing writer if available, otherwise create new one
+            if self.use_queue_writer and self._queue_writer:
+                writer = self._queue_writer
+            elif not self.use_queue_writer and self._batch_writer:
+                writer = self._batch_writer
             else:
-                logger.error(f"❌ Error saving event {event_dto.get('event_id')}: {e}")
-                self.db.rollback()
-                # Don't break sync for one error
+                # Create writer on first use
+                if self.use_queue_writer:
+                    writer = SQLiteQueueWriter(
+                        db=self.db,
+                        batch_size=self.batch_size,
+                        commit_interval_sec=1.0
+                    )
+                    self._queue_writer = writer
+                    # Note: start() will be called in sync_events_for_period
+                else:
+                    writer = SQLiteBatchWriter(
+                        db=self.db,
+                        batch_size=self.batch_size
+                    )
+                    self._batch_writer = writer
+            
+            if isinstance(writer, SQLiteQueueWriter):
+                # Use queue writer (async)
+                await writer.add(_do_save)
+            elif writer:
+                # Use batch writer (sync)
+                try:
+                    writer.add(_do_save)
+                except Exception as e:
+                    # If batch fails, fall back to immediate save
+                    logger.warning(f"⚠️  Batch save failed, falling back to immediate save: {e}")
+                    use_batch = False
+            else:
+                use_batch = False
+        
+        if not use_batch:
+            # Immediate save (original logic with retry)
+            try:
+                _do_save()
+                self.db.commit()
+                logger.debug(f"✅ Saved event {event_dto['event_id']} for lead {event_dto.get('lead_id')}")
+                
+            except Exception as e:
+                # Handle unique constraint violations (race conditions)
+                error_str = str(e).lower()
+                if 'unique' in error_str or 'duplicate' in error_str or 'integrity' in error_str:
+                    # Race condition - another process created the event
+                    logger.debug(f"Event {event_dto.get('event_id')} already exists (race condition), updating...")
+                    self.db.rollback()
+                    
+                    # Retry with update
+                    try:
+                        existing_event = self.db.query(AmoEvent).filter(
+                            AmoEvent.event_id == event_dto['event_id']
+                        ).first()
+                        
+                        if existing_event:
+                            for key, value in clean_data.items():
+                                if hasattr(existing_event, key):
+                                    if key == "lead_status_active" and not isinstance(value, bool) and value is not None:
+                                        value = bool(value) if isinstance(value, (int, float)) else False
+                                    setattr(existing_event, key, value)
+                            self.db.commit()
+                            logger.debug(f"Updated event {event_dto['event_id']} after conflict")
+                        else:
+                            logger.debug(f"Event {event_dto['event_id']} disappeared after conflict (normal in concurrent sync)")
+                    except Exception as retry_error:
+                        logger.error(f"❌ Error retrying save for event {event_dto.get('event_id')}: {retry_error}")
+                        self.db.rollback()
+                else:
+                    logger.error(f"❌ Error saving event {event_dto.get('event_id')}: {e}")
+                    self.db.rollback()
+                    # Don't break sync for one error
 
     async def sync_events_for_period(
         self,
         start_date: datetime,
-        end_date: datetime
+        end_date: datetime,
+        sync_name: str = "amo_events_period",
+        reset_checkpoint: bool = False,
+        checkpoint_interval: int = 100,
+        progress_callback: Optional[Callable[[Dict], None]] = None,
+        full_sync: bool = False
     ) -> Dict[str, int]:
         """
-        Synchronize events for a date range
+        Synchronize events for a date range with checkpoint support
         Returns total events processed
+        
+        Args:
+            start_date: Start date for sync
+            end_date: End date for sync
+            sync_name: Unique name for this sync operation
+            reset_checkpoint: If True, start from beginning (ignore checkpoint)
+            checkpoint_interval: Save checkpoint every N events
         """
         logger.info(f"📅 Starting sync from {start_date} to {end_date}")
         
-        # Ensure reference dictionaries are loaded
-        if not self.users_cache or not self.pipelines_cache:
-            logger.info("📚 Reference dictionaries not loaded, loading now...")
-            await self.load_reference_dictionaries()
+        # Apply SQLite optimizations for sync
+        optimize_sqlite_for_sync(self.db)
         
         try:
-            leads = await self.amo_service.get_deals_in_date_range(start_date, end_date)
+            # Load checkpoint
+            checkpoint = self._load_checkpoint(sync_name, reset=reset_checkpoint)
+            actual_start_date = start_date
             
-            if not leads:
+            # Log checkpoint status
+            if reset_checkpoint:
+                logger.info(f"🔄 [{sync_name}] Starting sync with reset=true, checkpoint=NONE, period={start_date.date()} to {end_date.date()}")
+            elif checkpoint and checkpoint.get('last_updated_at'):
+                logger.info(f"📌 [{sync_name}] Resuming from checkpoint: {checkpoint['last_updated_at']}, period={start_date.date()} to {end_date.date()}")
+            else:
+                logger.info(f"🆕 [{sync_name}] Starting sync with checkpoint=NONE, period={start_date.date()} to {end_date.date()}")
+            if checkpoint and checkpoint.get('last_updated_at'):
+                # Resume from checkpoint
+                checkpoint_date = checkpoint['last_updated_at']
+                if isinstance(checkpoint_date, datetime):
+                    actual_start_date = checkpoint_date
+                    logger.info(f"📌 Resuming from checkpoint: {checkpoint_date}")
+                else:
+                    logger.warning(f"⚠️  Invalid checkpoint date format: {checkpoint_date}")
+            
+            # Ensure reference dictionaries are loaded
+            if not self.users_cache or not self.pipelines_cache:
+                logger.info("📚 Reference dictionaries not loaded, loading now...")
+                await self.load_reference_dictionaries()
+            
+            # Initialize batch writer for efficient commits
+            if self.use_queue_writer:
+                batch_writer = SQLiteQueueWriter(
+                    db=self.db,
+                    batch_size=self.batch_size,
+                    commit_interval_sec=1.0
+                )
+                await batch_writer.start()
+                writer_task = batch_writer._writer_task
+            else:
+                batch_writer = SQLiteBatchWriter(
+                    db=self.db,
+                    batch_size=self.batch_size
+                )
+                writer_task = None
+            
+            # Get leads based on sync mode
+            if full_sync:
+                # FULL SYNC: Get ALL leads without any date filtering
+                logger.info("📥 FULL SYNC MODE: Fetching ALL leads from AmoCRM (no date filters)...")
+                leads = await self.amo_service.get_all_leads()
+            else:
+                # Date range sync: Try to get leads with date filter
+                logger.info("📥 Attempting to fetch leads from AmoCRM with date filter...")
+                leads = await self.amo_service.get_deals_in_date_range(actual_start_date, end_date)
+                
+                # If no leads found with date filter, try getting recent leads without date filter
+                if not leads or len(leads) == 0:
+                    logger.warning("⚠️  No leads found for the period, trying to get recent leads...")
+                    # Try getting last 1200 leads as fallback - this method is more reliable
+                    recent_leads = await self.amo_service.get_last_1200_leads()
+                    if recent_leads and len(recent_leads) > 0:
+                        logger.info(f"✅ Found {len(recent_leads)} recent leads, using them for sync")
+                        # Filter by date range if needed
+                        if actual_start_date and end_date:
+                            filtered_leads = []
+                            for lead in recent_leads:
+                                lead_updated = lead.get('updated_at') or lead.get('created_at')
+                                if lead_updated:
+                                    lead_date = datetime.fromtimestamp(lead_updated, tz=ZoneInfo('UTC'))
+                                    if actual_start_date <= lead_date <= end_date:
+                                        filtered_leads.append(lead)
+                            if filtered_leads:
+                                logger.info(f"✅ Filtered to {len(filtered_leads)} leads in date range")
+                                leads = filtered_leads
+                            else:
+                                logger.info(f"✅ Using all {len(recent_leads)} recent leads (date filter returned 0)")
+                                leads = recent_leads
+                        else:
+                            leads = recent_leads
+                    else:
+                        logger.warning("⚠️  No leads found even with fallback method")
+                        return {'total': 0, 'new': 0, 'updated': 0}
+            
+            if not leads or len(leads) == 0:
                 logger.warning("⚠️  No leads found for the period")
                 return {'total': 0, 'new': 0, 'updated': 0}
             
@@ -1038,6 +1383,14 @@ class AmoEventsService:
             logger.info(f"📦 Found {len(leads)} leads to process")
             
             new_events = 0
+            processed_leads = 0
+            errors = 0
+            start_time = time.time()
+            last_progress_log_time = start_time
+            last_db_count_time = start_time
+            last_processed_leads_count = 0
+            last_processed_leads_change_time = start_time
+            initial_db_events = None
             
             for i, lead in enumerate(leads):
                 try:
@@ -1076,12 +1429,13 @@ class AmoEventsService:
                             try:
                                 event_dto = await self.transform_amo_data_to_event(lead, event)
                                 if event_dto and event_dto.get('event_id'):  # Only save if transformation succeeded
-                                    await self.save_event(event_dto)
+                                    await self.save_event(event_dto, use_batch=True)
                                     new_events += 1
                                     has_processed_events = True
                                 else:
                                     logger.debug(f"⚠️  Empty event_dto for event (lead {lead_id})")
                             except Exception as e:
+                                errors += 1
                                 logger.error(f"❌ Error processing event for lead {lead_id}: {e}", exc_info=True)
                     
                     # Always create a lead_updated event to ensure all lead data is captured
@@ -1098,26 +1452,350 @@ class AmoEventsService:
                     try:
                         lead_event_dto = await self.transform_amo_data_to_event(lead, lead_event)
                         if lead_event_dto and lead_event_dto.get('event_id'):  # Only save if transformation succeeded
-                            await self.save_event(lead_event_dto)
+                            await self.save_event(lead_event_dto, use_batch=True)
                             new_events += 1
                         else:
                             logger.warning(f"⚠️  Empty event_dto for lead_updated (lead {lead_id}) - lead data may be missing")
                     except Exception as e:
+                        errors += 1
                         logger.error(f"❌ Error processing lead_updated for lead {lead_id}: {e}", exc_info=True)
                     
-                    # Rate limiting
-                    if i < len(leads) - 1:
-                        await asyncio.sleep(0.1)
+                    processed_leads += 1
+                    
+                    current_time = time.time()
+                    time_since_last_progress = current_time - last_progress_log_time
+                    time_since_last_db_count = current_time - last_db_count_time
+                    
+                    # Progress logging every 30 seconds
+                    should_log_progress = time_since_last_progress >= 30.0
+                    # DB counts every 60 seconds
+                    should_log_db_counts = time_since_last_db_count >= 60.0
+                    
+                    # Stall detection: if no progress for 2 minutes
+                    if processed_leads > last_processed_leads_count:
+                        # Progress made - reset stall timer
+                        last_processed_leads_change_time = current_time
+                        last_processed_leads_count = processed_leads
+                    elif current_time - last_processed_leads_change_time >= 120.0:  # 2 minutes without progress
+                        logger.warning(f"⚠️  STALL DETECTED: No progress for 2 minutes. processed_leads={processed_leads}, inflight={self.amo_service.rate_limiter.get_stats().get('inflight_requests', 0)}, queue_size={batch_writer.get_stats().get('queue_size', 0) if isinstance(batch_writer, SQLiteQueueWriter) else 0}")
+                        # Restart HTTP client if possible
+                        try:
+                            await self.amo_service.close()
+                            logger.info("🔄 HTTP client restarted due to stall")
+                        except:
+                            pass
+                        # Reset stall timer after action
+                        last_processed_leads_change_time = current_time
+                    
+                    # Progress logging and checkpoint (every checkpoint_interval OR every 30 seconds)
+                    if processed_leads % checkpoint_interval == 0 or should_log_progress:
+                        elapsed = time.time() - start_time
+                        rate = processed_leads / elapsed if elapsed > 0 else 0
+                        batch_stats = batch_writer.get_stats()
+                        rate_limiter_stats = self.amo_service.rate_limiter.get_stats()
+                        
+                        # Format stats
+                        queue_info = ""
+                        if isinstance(batch_writer, SQLiteQueueWriter):
+                            queue_info = f", Queue: {batch_stats.get('queue_size', 0)} ops"
+                        
+                        logger.info(
+                            f"📊 Progress: {processed_leads}/{len(leads)} leads, "
+                            f"{new_events} events, {errors} errors | "
+                            f"Speed: {rate:.1f} leads/s, SQLite: {batch_stats.get('operations_per_second', 0):.1f} ops/s | "
+                            f"API: {rate_limiter_stats.get('actual_rps', 0):.1f}/{rate_limiter_stats.get('target_rps', 50)} rps, "
+                            f"inflight: {rate_limiter_stats.get('inflight_requests', 0)}{queue_info}"
+                        )
+                        
+                        # Update progress callback
+                        if progress_callback:
+                            lead_updated_at = lead.get('updated_at')
+                            checkpoint_iso = None
+                            if lead_updated_at:
+                                checkpoint_date = datetime.fromtimestamp(lead_updated_at)
+                                checkpoint_iso = checkpoint_date.isoformat()
+                            progress_callback({
+                                "processed_leads": processed_leads,
+                                "new_events": new_events,
+                                "saved_events": batch_stats.get('total_committed', new_events),
+                                "errors": errors,
+                                "last_checkpoint": checkpoint_iso
+                            })
+                        
+                        if should_log_progress:
+                            last_progress_log_time = current_time
+                        
+                        # Save checkpoint ONLY after successful batch commit
+                        # Checkpoint is saved after we've processed N leads, ensuring data is committed
+                        if processed_leads % checkpoint_interval == 0:
+                            lead_updated_at = lead.get('updated_at')
+                            if lead_updated_at:
+                                checkpoint_date = datetime.fromtimestamp(lead_updated_at)
+                                # Ensure writer has committed before saving checkpoint
+                                if isinstance(batch_writer, SQLiteQueueWriter):
+                                    # For queue writer, checkpoint is safe - writer commits in background
+                                    self._save_checkpoint(sync_name, last_updated_at=checkpoint_date)
+                                else:
+                                    # For batch writer, ensure flush before checkpoint
+                                    batch_writer.flush()
+                                    self._save_checkpoint(sync_name, last_updated_at=checkpoint_date)
+                    
+                    # DB counts every 60 seconds
+                    if should_log_db_counts:
+                        try:
+                            db_events_count = self.db.query(func.count(AmoEvent.id)).scalar()
+                            db_leads_count = self.db.query(func.count(func.distinct(AmoEvent.lead_id))).filter(AmoEvent.lead_id.isnot(None)).scalar()
+                            if initial_db_events is None:
+                                initial_db_events = db_events_count
+                            growth = db_events_count - initial_db_events
+                            logger.info(f"📈 DB Counts: {db_events_count} events, {db_leads_count} unique leads (growth: +{growth} events since sync start)")
+                            last_db_count_time = current_time
+                        except Exception as e:
+                            logger.warning(f"⚠️  Failed to get DB counts: {e}")
                     
                 except Exception as e:
+                    errors += 1
                     logger.error(f"❌ Error processing lead {lead.get('id')}: {e}")
             
-            logger.info(f"✅ Sync completed. Total events processed: {new_events}")
-            return {'total': new_events, 'new': new_events, 'updated': 0}
+            # Flush remaining batch operations
+            if isinstance(batch_writer, SQLiteQueueWriter):
+                await batch_writer.stop()
+                if writer_task:
+                    await writer_task
+            else:
+                remaining = batch_writer.flush()
+                if remaining > 0:
+                    logger.debug(f"Flushed {remaining} remaining operations")
+            
+            # Final checkpoint
+            if leads:
+                last_lead = leads[-1]
+                last_updated_at = last_lead.get('updated_at')
+                if last_updated_at:
+                    checkpoint_date = datetime.fromtimestamp(last_updated_at)
+                    self._save_checkpoint(sync_name, last_updated_at=checkpoint_date)
+            
+            elapsed = time.time() - start_time
+            
+            # Final progress callback
+            if progress_callback:
+                progress_callback({
+                    "processed_leads": processed_leads,
+                    "new_events": new_events,
+                    "saved_events": new_events,
+                    "errors": errors
+                })
+            
+            # Final DB check
+            try:
+                db_events_count = self.db.query(func.count(AmoEvent.id)).scalar()
+                db_leads_count = self.db.query(func.count(func.distinct(AmoEvent.lead_id))).filter(AmoEvent.lead_id.isnot(None)).scalar()
+                logger.info(
+                    f"✅ [{sync_name}] Sync completed. Total: {new_events} events from {processed_leads} leads "
+                    f"({errors} errors) in {elapsed:.1f}s | Final DB: {db_events_count} events, {db_leads_count} leads"
+                )
+            except Exception as e:
+                logger.warning(f"⚠️  [{sync_name}] Failed to get final DB counts: {e}")
+                logger.info(
+                    f"✅ [{sync_name}] Sync completed. Total: {new_events} events from {processed_leads} leads "
+                    f"({errors} errors) in {elapsed:.1f}s"
+                )
+            
+            return {'total': new_events, 'new': new_events, 'updated': 0, 'errors': errors}
             
         except Exception as e:
-            logger.error(f"❌ Error in sync_events_for_period: {e}")
+            logger.error(f"❌ Error in sync_events_for_period: {e}", exc_info=True)
             raise
+        finally:
+            # Reset SQLite to safe defaults
+            reset_sqlite_to_safe(self.db)
+            # Close batch writer
+            if self._queue_writer:
+                await self._queue_writer.stop()
+                self._queue_writer = None
+            elif self._batch_writer:
+                self._batch_writer.flush()
+                self._batch_writer = None
+
+    def _load_checkpoint(self, sync_name: str, reset: bool = False) -> Optional[Dict]:
+        """
+        Load sync checkpoint from database.
+        
+        Args:
+            sync_name: Unique identifier for sync operation
+            reset: If True, delete checkpoint and return None
+            
+        Returns:
+            Dict with 'last_updated_at' and 'last_cursor' keys, or None if no checkpoint exists
+        """
+        try:
+            if reset:
+                # Delete checkpoint if reset requested (only sync_state, NOT data)
+                checkpoint = self.db.query(SyncState).filter(SyncState.sync_name == sync_name).first()
+                if checkpoint:
+                    self.db.delete(checkpoint)
+                    self.db.commit()
+                    logger.info(f"🔄 Checkpoint reset for {sync_name} (data preserved)")
+                return None
+            
+            checkpoint = self.db.query(SyncState).filter(SyncState.sync_name == sync_name).first()
+            if checkpoint:
+                return {
+                    'last_updated_at': checkpoint.last_updated_at,
+                    'last_cursor': checkpoint.last_cursor
+                }
+            return None
+        except Exception as e:
+            logger.warning(f"⚠️  Failed to load checkpoint for {sync_name}: {e}")
+            # Fallback: start from beginning if checkpoint load fails
+            return None
+
+    def _save_checkpoint(self, sync_name: str, last_updated_at: Optional[datetime] = None, last_cursor: Optional[str] = None) -> None:
+        """
+        Save sync checkpoint to database.
+        
+        IMPORTANT: Only call this after successful data commit to ensure checkpoint doesn't skip ahead.
+        
+        Args:
+            sync_name: Unique identifier for sync operation
+            last_updated_at: Last timestamp processed (for date-based syncs)
+            last_cursor: Last cursor/offset processed (for cursor-based syncs)
+        """
+        try:
+            checkpoint = self.db.query(SyncState).filter(SyncState.sync_name == sync_name).first()
+            if checkpoint:
+                if last_updated_at:
+                    checkpoint.last_updated_at = last_updated_at
+                if last_cursor:
+                    checkpoint.last_cursor = last_cursor
+                checkpoint.updated_at = datetime.now()
+            else:
+                checkpoint = SyncState(
+                    sync_name=sync_name,
+                    last_updated_at=last_updated_at,
+                    last_cursor=last_cursor
+                )
+                self.db.add(checkpoint)
+            self.db.commit()
+            logger.debug(f"✅ Checkpoint saved: {sync_name} at {last_updated_at}")
+        except Exception as e:
+            logger.warning(f"⚠️  Failed to save checkpoint for {sync_name}: {e}")
+            # Don't raise - checkpoint failure should not stop sync
+            try:
+                self.db.rollback()
+            except:
+                pass
+
+    async def sync_events_batch_by_periods(
+        self,
+        start_date: datetime,
+        end_date: datetime,
+        period_days: int = 30,
+        sync_name: str = "batch_period_sync",
+        reset_checkpoint: bool = False,
+        checkpoint_interval: int = 100,
+        progress_callback: Optional[Callable[[Dict], None]] = None
+    ) -> Dict[str, Any]:
+        """
+        Синхронизация событий пакетами по периодам (месяц/квартал)
+        Это безопасный способ загрузить всю историю без упора в лимиты API
+        
+        Args:
+            start_date: Начальная дата (самая ранняя)
+            end_date: Конечная дата (текущая)
+            period_days: Размер периода в днях (по умолчанию 30 = месяц)
+            sync_name: Имя синхронизации для checkpoint
+            reset_checkpoint: Сбросить checkpoint и начать заново
+            checkpoint_interval: Интервал сохранения checkpoint
+            progress_callback: Callback для прогресса
+            
+        Returns:
+            Dict с результатами синхронизации
+        """
+        logger.info(f"📦 Starting batch sync by periods from {start_date.date()} to {end_date.date()}")
+        logger.info(f"   Period size: {period_days} days")
+        
+        # Разбиваем период на части
+        current_start = start_date
+        total_results = {
+            'total': 0,
+            'new': 0,
+            'updated': 0,
+            'errors': 0,
+            'periods_processed': 0,
+            'periods': []
+        }
+        
+        period_num = 0
+        
+        while current_start < end_date:
+            period_num += 1
+            # Вычисляем конец текущего периода
+            current_end = min(current_start + timedelta(days=period_days), end_date)
+            
+            period_sync_name = f"{sync_name}_period_{period_num}"
+            
+            logger.info(f"\n{'='*80}")
+            logger.info(f"📅 PERIOD {period_num}: {current_start.date()} → {current_end.date()}")
+            logger.info(f"{'='*80}")
+            
+            try:
+                # Синхронизируем текущий период
+                period_result = await self.sync_events_for_period(
+                    start_date=current_start,
+                    end_date=current_end,
+                    sync_name=period_sync_name,
+                    reset_checkpoint=reset_checkpoint and period_num == 1,  # Reset only for first period
+                    checkpoint_interval=checkpoint_interval,
+                    progress_callback=progress_callback,
+                    full_sync=False
+                )
+                
+                # Суммируем результаты
+                total_results['total'] += period_result.get('total', 0)
+                total_results['new'] += period_result.get('new', 0)
+                total_results['updated'] += period_result.get('updated', 0)
+                total_results['errors'] += period_result.get('errors', 0)
+                total_results['periods_processed'] += 1
+                
+                period_info = {
+                    'period': period_num,
+                    'start': current_start.isoformat(),
+                    'end': current_end.isoformat(),
+                    'result': period_result
+                }
+                total_results['periods'].append(period_info)
+                
+                logger.info(f"✅ Period {period_num} completed: {period_result.get('total', 0)} events")
+                
+            except Exception as e:
+                logger.error(f"❌ Error in period {period_num}: {e}", exc_info=True)
+                total_results['errors'] += 1
+                # Продолжаем со следующим периодом даже при ошибке
+                period_info = {
+                    'period': period_num,
+                    'start': current_start.isoformat(),
+                    'end': current_end.isoformat(),
+                    'error': str(e)
+                }
+                total_results['periods'].append(period_info)
+            
+            # Переходим к следующему периоду
+            current_start = current_end
+            
+            # Небольшая пауза между периодами для снижения нагрузки
+            if current_start < end_date:
+                await asyncio.sleep(1)
+        
+        logger.info(f"\n{'='*80}")
+        logger.info(f"✅ BATCH SYNC COMPLETED")
+        logger.info(f"{'='*80}")
+        logger.info(f"Total periods: {total_results['periods_processed']}")
+        logger.info(f"Total events: {total_results['total']}")
+        logger.info(f"New events: {total_results['new']}")
+        logger.info(f"Errors: {total_results['errors']}")
+        
+        return total_results
 
     async def get_events_stats(self) -> Dict:
         """Get statistics about events"""

@@ -49,7 +49,7 @@ def init_db():
     Creates all tables defined in models.
     """
     try:
-        from app.models import amo_event, branch, user, source, deal, deal_event  # noqa
+        from app.models import amo_event, branch, user, source, deal, deal_event, sync_state  # noqa
         
         # Create all tables
         Base.metadata.create_all(bind=engine)

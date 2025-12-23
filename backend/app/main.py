@@ -16,6 +16,7 @@ from app.routers.analytics import router as analytics_router
 from app.routers.zoom_meetings import router as zoom_meetings_router
 from app.routers.zoom_by_cc import router as zoom_by_cc_router
 from app.routers.agents import router as agents_router
+from app.routers.amocrm_sync_extended import router as amocrm_sync_extended_router
 
 # Load environment variables
 load_dotenv()
@@ -47,6 +48,7 @@ app.include_router(analytics_router)
 app.include_router(zoom_meetings_router)
 app.include_router(zoom_by_cc_router)
 app.include_router(agents_router)
+app.include_router(amocrm_sync_extended_router)
 
 
 @app.on_event("startup")

@@ -4,6 +4,8 @@ Thumbs.db
 *.swp
 *.swo
 *~
+currently
+looks
 
 # IDE
 .vscode/
@@ -18,55 +20,82 @@ Thumbs.db
 # Logs
 *.log
 logs/
+sync_log.txt
+sync_output.log
+*.log.txt
 
 # Temporary files
 *.tmp
 *.temp
-currently
-looks
+*.bak
+*.backup
 
-# Node modules (if any in root)
+# Node modules
 node_modules/
+frontend/node_modules/
 
 # Python cache
 __pycache__/
 *.py[cod]
 *$py.class
+*.pyc
+.pytest_cache/
+.mypy_cache/
 
 # Virtual environments
 venv/
 env/
 ENV/
 .venv
+backend/venv/
+backend/env/
 
-# Database files
+# Database files (не коммитим БД с данными)
 *.db
 *.sqlite
 *.sqlite3
+backend/crm_analytics.db
+backend/*.db
 
-# Next.js build output
+# Tokens and secrets
+tokens.json
+backend/tokens.json
+*.key
+*.pem
+
+# Build outputs
 .next/
 out/
 build/
 dist/
-
-# Frontend dependencies
-frontend/node_modules/
 frontend/.next/
+frontend/out/
+frontend/build/
+frontend/dist/
 
-# Backend
-backend/__pycache__/
-backend/*.pyc
-backend/venv/
-backend/env/
-backend/.venv
-backend/crm_analytics.db
-backend/tokens.json
+# Test files (опционально - можно включить)
+# test_*.py
+# check_*.py
+# *_test.py
 
-# Temporary and test files
-*.tmp
-*.temp
-test_*.py
-check_*.py
-*_test.py
+# Backup folders
+backend_typescript_backup*/
+*_backup/
+backup/
 
+# Job IDs
+job_id.txt
+job_id2.txt
+
+# Data exports
+data/exports/
+*.csv
+*.xlsx
+
+# Coverage reports
+.coverage
+htmlcov/
+.tox/
+
+# Alembic
+backend/alembic/versions/*.pyc
